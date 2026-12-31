@@ -57,7 +57,17 @@ dialog input[type="number"] { width: 80px; }
 #scan[hidden], #trend[hidden] { display: none; }
 #scan > header, #trend > header { display: flex; align-items: center; gap: 4px; padding: 3px 4px; }
 #scanTitle, #trend > header span { flex: 1; min-width: 0; font-weight: bold; font-size: 12px; text-align: center; }
-#scan .tab { font-weight: bold; }
+/* the AWIPS menu bar: white on its own color per button */
+#scanTools { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 0 4px 3px; font: 11px/1.4 Arial, sans-serif; color: #fff; }
+#scanTools button, #scanTools label { color: #fff; border: 1px solid #0008; border-radius: 2px; padding: 3px 6px; font: inherit; white-space: nowrap; }
+#scanTools label { display: flex; align-items: center; gap: 3px; cursor: pointer; }
+#scanTools label.off { opacity: .45; cursor: default; }
+#scanTools input { margin: 0; width: 12px; height: 12px; }
+#scanTime { margin-left: auto; font-weight: bold; white-space: nowrap; }
+#scanMenu { position: fixed; z-index: 6; display: flex; flex-direction: column; max-height: 60dvh; overflow-y: auto; min-width: 150px; max-width: 94vw; background: #999; border: 1px solid #222; box-shadow: 0 6px 18px #000a; font: 12px/1.4 Arial, sans-serif; }
+#scanMenu button, #scanMenu label { display: flex; align-items: center; gap: 6px; flex: none; text-align: left; background: none; border: 0; border-radius: 0; color: #000; padding: 5px 10px; font: inherit; }
+#scanMenu button:enabled:hover, #scanMenu label:hover { background: #ddd; }
+#scanMenu button:disabled { color: #555; opacity: .6; }
 #scanScroll { flex: 1; min-height: 0; overflow: auto; }
 #scanTable { border-collapse: separate; border-spacing: 0; font: 12px/1.45 Arial, sans-serif; color: #000; min-width: 100%; }
 #scanTable th, #scanTable td { border-right: 1px solid rgb(80,80,80); border-bottom: 1px solid rgb(80,80,80); padding: 2px 6px; text-align: center; white-space: nowrap; cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -72,7 +82,4 @@ dialog input[type="number"] { width: 80px; }
 #trendBody { display: flex; flex-direction: column; gap: 4px; padding: 4px; }
 #trendBody canvas { display: block; width: min(350px, 94vw); height: auto; }
 @media (max-width: 700px) {
-  #scan > header { flex-wrap: wrap; }
-  #scanTitle { order: -1; flex: 1 0 100%; }
-  #scanRank { margin-left: auto; }
 }

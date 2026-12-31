@@ -113,7 +113,10 @@ Open-Meteo is free for non-commercial use only and limits request rates.
 **SCAN** opens the storm CELL and MESO tables under the map, laid out like AWIPS SCAN: the same
 columns, coloring thresholds, sorting and trend graphs.
 
-- Tap a column header to sort (again to reverse). **Rank** goes back to the radar's own order.
+- The menu bar follows AWIPS: **File** (save or restore your settings), **Configurations**,
+  **Rank**, **Attributes** (choose columns), **Tables** (MESO), **Link to Frame**, **Tips** and the
+  volume time. Items this viewer does not have are grayed out.
+- Tap a column header to sort (again to reverse). **Rank → Default** is the radar's own order.
 - Tap a storm ID to center on it. Tap a number for its trend over the last hour.
 - Right click or long press an ID for the trend set (dbz, vil, cgRate; meso: llVr, llgtg, maxVr).
 - Storm IDs are drawn on the map; tap one to select its row.

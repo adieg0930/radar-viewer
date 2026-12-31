@@ -3,6 +3,7 @@
 import { CELL_COLUMNS, MESO_COLUMNS, TREND_SETS, format, cellColor, sortRows } from './tables.js';
 import { ScanData } from './data.js';
 import { drawTrend, GRAPH_W, GRAPH_H } from './trend.js';
+import { createHeader } from './header.js';
 
 const TABS = { CELL: { columns: CELL_COLUMNS, rows: 'cells' }, MESO: { columns: MESO_COLUMNS, rows: 'mesos' } };
 const el = (tag, props = {}, ...children) => {
@@ -10,7 +11,21 @@ const el = (tag, props = {}, ...children) => {
   node.append(...children);
   return node;
 };
-const stamp = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + 'Z';
+// column descriptions, shown on hover while Tips is checked
+const TIPS = {
+  ident: 'Storm cell ID', strmID: 'Storm cell ID', azm: 'Azimuth from the radar (degrees)', rng: 'Range from the radar (nmi)',
+  tvs: 'Tornado vortex signature', mdaSR: 'Mesocyclone strength rank', posh: 'Probability of severe hail (%)',
+  poh: 'Probability of hail (%)', hSize: 'Maximum expected hail size (in)', vil: 'Vertically integrated liquid (kg/m²)',
+  dbz: 'Maximum reflectivity (dBZ)', dbzHt: 'Height of maximum reflectivity (kft)', top: 'Storm top (kft)',
+  dir: 'Direction the storm is coming from (degrees)', spd: 'Storm speed (kts)', polh: 'Probability of large hail (%)',
+  svrwx: 'Probability of severe weather (%)', hvyPr: 'Probability of heavy precipitation (%)',
+  pPos: 'Share of positive cloud-to-ground strikes (%)', cgRate: 'Cloud-to-ground strikes per minute',
+  cape: 'CAPE from the model (J/kg)', sreh: '0-3 km storm relative helicity (m²/s²)', county: 'County under the storm',
+  llVr: 'Low-level rotational velocity (kts)', llgtg: 'Low-level gate-to-gate velocity difference (kts)',
+  base: 'Circulation base (kft)', depth: 'Circulation depth (kft)', relDep: 'Depth relative to storm depth (%)',
+  maxVr: 'Maximum rotational velocity (kts)', htMxVr: 'Height of maximum rotational velocity (kft)',
+  msi: 'Mesocyclone strength index',
+};
 
 /**
  * `onSelect(row)` centers the map on a storm; `onChange()` redraws it.
@@ -23,15 +38,19 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
   };
 
   const title = el('span', { id: 'scanTitle' });
-  const rank = el('button', { id: 'scanRank', title: 'Back to the radar’s own ranking' });
+  const header = createHeader({
+    state,
+    render: () => render(),
+    onChange: () => onChange(),
+    reload: () => { state.request = ''; state.busy = false; if (state.asked) refresh(...state.asked); },
+  });
   const size = el('button', { id: 'scanSize', textContent: '⤢', title: 'Taller or shorter' });
   const close = el('button', { textContent: '✕', title: 'Close', id: 'scanClose' });
-  const tabs = Object.keys(TABS).map((t) => el('button', { textContent: t, className: 'tab', onclick: () => { state.tab = t; render(); onChange(); } }));
   const note = el('div', { id: 'scanNote' });
   const table = el('table', { id: 'scanTable' });
   const scroll = el('div', { id: 'scanScroll' }, table);
   const root = el('section', { id: 'scan', hidden: true },
-    el('header', {}, ...tabs, title, rank, size, close), scroll, note);
+    el('header', {}, title, size, close), header.bar, scroll, note);
   const graphs = el('div', { id: 'trendBody' });
   const graphTitle = el('span');
   const popup = el('section', { id: 'trend', hidden: true },
@@ -39,7 +58,6 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
   parent.after(root);
   document.body.append(popup);
 
-  rank.onclick = () => { state.sort[state.tab] = null; render(); };
   size.onclick = () => root.classList.toggle('tall');
 
   const columns = () => TABS[state.tab].columns;
@@ -105,16 +123,16 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
     if (!state.open) return;
     const { current, loading, problems = [] } = state.result ?? {};
     const sort = state.sort[state.tab];
-    tabs.forEach((b) => b.classList.toggle('on', b.textContent === state.tab));
-    rank.textContent = `Rank: ${sort ? sort.key : 'Default'}`;
     const site = state.site?.slice(1) ?? '';
-    const when = current ? stamp(current.time) : '*** No Date/Time ***';
-    title.textContent = `${site} ${state.tab} Table · ${when}${loading || state.busy ? ' · loading…' : ''}`;
+    title.textContent = `${site} ${state.tab} Table${loading || state.busy ? ' · loading…' : ''}`;
+    header.update(current?.time ?? null);
 
     const column = sort && columns().find((c) => c.key === sort.key);
     const list = sortRows(rows(), column, sort?.reverse);
-    const head = el('tr', {}, ...columns().map((c) => el('th', {
+    const shown = columns().filter((c) => !header.settings.hidden[state.tab].includes(c.key));
+    const head = el('tr', {}, ...shown.map((c) => el('th', {
       textContent: c.key,
+      title: header.settings.tips ? TIPS[c.key] ?? '' : '',
       className: sort?.key === c.key ? 'sorted' : '',
       onclick: () => {
         if (!c.sort) return;
@@ -123,7 +141,7 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
       },
     })));
     const body = list.map((row) => el('tr', { className: state.selected[state.tab] === rowId(row) ? 'selected' : '' },
-      ...columns().map((c) => {
+      ...shown.map((c) => {
         const star = row.vilOnly && (c.key === 'polh' || c.key === 'svrwx') ? '*' : '';
         const td = el('td', { textContent: format(c, row) + star });
         td.dataset.key = c.key;
@@ -161,6 +179,11 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
 
   /** Show `site` at `time`; repeated calls with the same `request` do nothing. */
   async function refresh(site, time, request) {
+    state.asked = [site, time, request];
+    if (!header.settings.link) { // not tied to the frame on screen: newest volume
+      time = Date.now();
+      request = `${site}:live:${Math.floor(time / 60000)}`;
+    }
     if (!state.open || request === state.request) return;
     // let a long first load finish rather than restarting it every minute
     if (state.busy && site === state.site && request.includes(':live:')) return;
@@ -190,14 +213,21 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
   function setOpen(open) {
     state.open = open;
     root.hidden = !open;
-    if (!open) { closeTrend(); data.cancel(); state.busy = false; state.request = ''; } else render();
+    if (!open) { header.closeMenu(); closeTrend(); data.cancel(); state.busy = false; state.request = ''; } else render();
     onChange();
   }
-  close.onclick = () => setOpen(false);
+  // closing the MESO window leaves the CELL table, as in AWIPS
+  close.onclick = () => {
+    header.closeMenu();
+    if (state.tab === 'CELL') { setOpen(false); return; }
+    state.tab = 'CELL';
+    render();
+    onChange();
+  };
 
   /** Storm or circulation IDs on the map; `project(lon, lat)` -> [x, y]. */
   function draw(ctx, rect, project) {
-    if (!state.open) return;
+    if (!state.open || !header.settings.ids) return;
     ctx.save();
     ctx.font = 'bold 12px ui-monospace, monospace';
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -220,7 +250,7 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
 
   /** Select the storm whose marker is within `reach` pixels; true if there was one. */
   function pick(x, y, project, reach) {
-    if (!state.open) return false;
+    if (!state.open || !header.settings.ids) return false;
     let hit = null, best = reach;
     for (const row of rows()) {
       const [sx, sy] = project(row.lon, row.lat);

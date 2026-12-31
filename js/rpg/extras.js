@@ -1,9 +1,15 @@
 // What the status window shows beyond the Level II messages: the office's
-// outage notices (IEM's copy of the FTM text product) and two Level III
-// products about the radar's surroundings, the VAD wind profile and the
-// melting layer.
+// outage notices (IEM's copy of the FTM text product), three Level III products
+// (VAD wind profile, melting layer, hour's rain), and the RPG's own status
+// message and status log. NOAA's server for those two does not let a web page
+// read it, so they come through our relay (relay/worker.js).
 import { listL3, latest, fetchObject } from '../data/s3.js';
-import { parseVad, parseMelting } from '../decode/l3info.js';
+import { parseVad, parseMelting, parseAccum } from '../decode/l3info.js';
+import { parseGsm, parseStatusLog, summarizeLog } from '../decode/rpgstat.js';
+
+const RELAY = 'https://radar-status-relay.adieg0930.workers.dev';
+const GSM_STALE_MS = 6 * 3600000; // NOAA keeps the last file of a silent site for years
+const LOG_STALE_MS = 8 * 3600000; // the log is posted every three hours
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -26,6 +32,26 @@ async function notices(site) {
   return parseNotices(await res.text());
 }
 
+async function relayed(kind, site) {
+  const res = await fetch(`${RELAY}/${kind}/${site}`, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`RPG ${kind === 'gsm' ? 'status message' : 'status log'}: HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+async function statusMessage(site) {
+  const bytes = await relayed('gsm', site);
+  const got = bytes && parseGsm(bytes);
+  return got && Date.now() - got.time < GSM_STALE_MS ? got : null;
+}
+
+async function statusLog(site) {
+  const bytes = await relayed('log', site);
+  const lines = bytes ? parseStatusLog(bytes) : [];
+  const summary = summarizeLog(lines);
+  return summary.to && Date.now() - summary.to < LOG_STALE_MS ? { lines, ...summary } : null;
+}
+
 /** The newest product of one kind at or before `time`, if within two hours of it. */
 async function product(site, code, time, parse) {
   const [key] = await latest((t) => listL3(site, code, t), time, 1);
@@ -35,8 +61,8 @@ async function product(site, code, time, parse) {
 }
 
 /**
- * Each part is { data } or { error }. Outage notices are only read for the
- * live radar: the copy read here holds the newest few.
+ * Each part is { data } or { error }. Notices and the RPG's own files are only
+ * read for the live radar: only the newest are kept where they come from.
  */
 export async function readExtras(site, { live, time }) {
   const at = live ? Date.now() : time;
@@ -44,7 +70,10 @@ export async function readExtras(site, { live, time }) {
     live ? notices(site) : Promise.resolve(null),
     product(site, 'NVW', at, parseVad),
     product(site, 'N0M', at, parseMelting),
+    product(site, 'DAA', at, parseAccum),
+    live ? statusMessage(site) : Promise.resolve(null),
+    live ? statusLog(site) : Promise.resolve(null),
   ]);
-  const [list, vad, melting] = parts.map((p) => (p.status === 'fulfilled' ? { data: p.value } : { error: p.reason.message }));
-  return { notices: list, vad, melting };
+  const [list, vad, melting, rain, gsm, log] = parts.map((p) => (p.status === 'fulfilled' ? { data: p.value } : { error: p.reason.message }));
+  return { notices: list, vad, melting, rain, gsm, log };
 }

@@ -216,11 +216,15 @@ and pulses for each cut), Environmental Data (the melting layer and VAD wind
 profile, from Level III) and Console Messages (the office's free text outage
 notices, from the Iowa Environmental Mesonet).
 
-What shows as N/A (RPG state, mode switching, PRF mode, precipitation status,
-load shed and the like) is not in any feed the browser can read. The NWS
-publishes the RPG's General Status Message and Radar Status Log on
-tgftp.nws.noaa.gov, but that server does not allow other web pages to read it.
-Nothing here can control a radar.
+For the live radar it also reads the RPG's General Status Message and status
+log, which give RPG state and operability, load shed, RPG alarms, the automatic
+mode switching settings, mode conflict and the model data in use. The RPG Status
+button shows the log. NOAA posts both on tgftp.nws.noaa.gov, which does not let
+a web page read them, so they pass through a small Cloudflare Worker
+(`relay/worker.js`) that serves only those two files. The log arrives in
+three-hour batches, so what comes from it can lag by a few hours. Precip status
+comes from the Level III one-hour accumulation product. PRF Mode and VAD Update
+were not found in any of these and show N/A. Nothing here can control a radar.
 
 ## Color tables
 

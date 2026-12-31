@@ -63,3 +63,27 @@ export function parseStatusLog(u8) {
   }
   return out;
 }
+
+/**
+ * What the newest lines of the log say about settings the status message leaves
+ * out. Anything the log does not mention stays null.
+ */
+export function summarizeLog(lines) {
+  const last = (re) => {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const m = re.exec(lines[i].text);
+      if (m) return m;
+    }
+    return null;
+  };
+  const setup = last(/MSF SETUP: PRECIP:([AM])\/ *(\d+).*CLEAR AIR:([AM])\/ *(\d+)/);
+  const fit = last(/MSF STATUS:.*recommend(ed (?:PRECIP|CLEAR AIR) mode is in use| (?:PRECIP|CLEAR AIR) mode)/);
+  const model = last(/MODEL DATA: .*Valid At +(\d+Z) Being Used/);
+  const mode = (letter) => (letter === 'A' ? 'Auto' : 'Manual');
+  return {
+    switching: setup && { precip: mode(setup[1]), precipVcp: +setup[2], clear: mode(setup[3]), clearVcp: +setup[4] },
+    conflict: fit ? !fit[1].startsWith('ed ') : null,
+    modelValid: model?.[1] ?? null,
+    to: lines.at(-1)?.time ?? null,
+  };
+}

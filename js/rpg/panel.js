@@ -118,7 +118,31 @@ function perfCheck(s, p) {
   return left > 0 && left < 48 * 60 ? [`${Math.floor(left / 60)}h ${String(left % 60).padStart(2, '0')}m`, 'ok'] : [null];
 }
 
-function drawing(report, { site, live, sweep }) {
+/** The cells the RPG's own files fill: [value, tone], or [null] where they say nothing. */
+function rpgCells(extra, live) {
+  const gsm = live ? extra?.gsm?.data : null;
+  const log = live ? extra?.log?.data : null;
+  const rain = extra?.rain?.data;
+  const none = [null];
+  const oper = gsm && [['Commanded Shutdown', 'SHUTDOWN', 'bad'], ['Maintenance Mandatory', 'MAINT MAND', 'orange'],
+    ['Maintenance Required', 'MAINT REQD', 'warn'], ['Online', 'ONLINE', 'ok']].find(([flag]) => gsm.rpgOper.includes(flag));
+  const shed = gsm && [...gsm.rpgOper, ...gsm.rpgAlarms, ...gsm.narrowband].some((f) => f.includes('Load Shed'));
+  const auto = (value) => (value ? [value.toUpperCase(), value === 'Auto' ? 'ok' : 'warn'] : none);
+  return {
+    state: gsm?.rpgState ? [gsm.rpgState.toUpperCase(), gsm.rpgState === 'Operate' ? 'ok' : 'warn'] : none,
+    oper: oper ? [oper[1], oper[2]] : none,
+    shed: gsm ? (shed ? ['ACTIVE', 'warn'] : ['NONE', 'ok']) : none,
+    conflict: log && log.conflict !== null ? (log.conflict ? ['YES', 'warn'] : ['NO', 'ok']) : none,
+    clearSwitch: auto(log?.switching?.clear),
+    precipSwitch: auto(log?.switching?.precip),
+    model: log?.modelValid ? [`${log.modelValid} DATA`, 'ok'] : none,
+    precip: rain ? (rain.accum ? ['ACCUM', 'ok'] : ['NO ACCUM', 'blank']) : none,
+  };
+}
+
+function drawing(report, { site, live, sweep, extra }) {
+  const rpg = rpgCells(extra, live);
+  const asOf = (name, t) => (t ? `${name} ${clock(t).slice(0, 5)} UT` : '');
   const { status: s, performance: p, vcp } = report;
   const radial = live ? report.radial : null;
   const moments = report.radial?.moments ?? { ...s.moments, d: false };
@@ -144,10 +168,10 @@ function drawing(report, { site, live, sweep }) {
     ['PRF Mode:', null],
     ['Perf Check In:', ...perfCheck(s, p)],
   ], 'vcp')}
-    ${cells(456, 184, 212, 134, [['Mode Conflict:', null], ['Clear Air Switch:', null], ['Precip Switch:', null]])}
+    ${cells(456, 184, 212, 134, [['Mode Conflict:', ...rpg.conflict], ['Clear Air Switch:', ...rpg.clearSwitch], ['Precip Switch:', ...rpg.precipSwitch]])}
     <path d="M198 368H326" class="wire thin"/>${text(226, 363, 'RPG', '')}
     ${route ? `${rect(210, 376, 100, 18, 'lamp-warn')}${text(260, 390, route === 'Down' ? 'Route: DOWN' : 'Backup link', 'mid small')}` : ''}
-    ${cells(322, 318, 132, 50, [['State:', null], ['Oper:', null]])}
+    ${cells(322, 318, 132, 50, [['State:', ...rpg.state], ['Oper:', ...rpg.oper]])}
     <g data-view="performance" class="press">${block(6, 448, 86, 116, s.onGenerator ? 'red' : 'blue')}
       <path d="M60 448V505M49 463H78M16 492V548M7 507H35" class="pole"/>
       <path d="M50 463L9 507M58 463L17 507M67 463L26 507M75 463L34 507" class="line-wire"/>
@@ -159,18 +183,19 @@ function drawing(report, { site, live, sweep }) {
     ${rect(208, 492, 110, 72, 'side')}
     ${flow(494, 'R', moments.r)}${flow(511, 'V', moments.v)}${flow(528, 'W', moments.w)}${flow(545, 'D', moments.d)}
     ${block(326, 370, 106, 222, 'green')}${text(379, 388, 'RPG', 'mid')}
-    ${button(340, 418, 78, 40, 'Control')}${button(340, 478, 78, 40, 'Products')}${button(340, 538, 78, 40, 'Status')}
+    ${button(340, 418, 78, 40, 'Control')}${button(340, 478, 78, 40, 'Products')}${button(340, 538, 78, 40, 'Status', 'rpglog', 'blue')}
     ${rect(432, 506, 114, 16, 'side')}${rect(432, 510, 114, 10, 'grey')}
     ${block(546, 456, 106, 96, 'green')}${text(599, 474, 'USERS', 'mid')}
     ${button(560, 490, 78, 42, 'Comms')}
     ${cells(450, 562, 226, 128, [
-    ['Precip Status:', null], ['VAD Update:', null], ['Model Update:', null],
+    ['Precip Status:', ...rpg.precip], ['VAD Update:', null], ['Model Update:', ...rpg.model],
     ['CMD:', ...(s.cmd ? ['ENABLED', 'ok'] : ['DISABLED', 'warn'])],
-    ['Load Shed:', null],
+    ['Load Shed:', ...rpg.shed],
     ['H Delta dBZ0:', `${s.calibH.toFixed(2)} dB`, 'ok'],
     ['V Delta dBZ0:', `${s.calibV.toFixed(2)} dB`, 'ok'],
   ])}
-    ${text(10, 662, 'N/A and grey buttons: not in any feed', 'small')}${text(10, 678, 'this app can read.', 'small')}
+    ${text(10, 646, asOf('RPG status message:', live && extra?.gsm?.data?.time), 'small')}${text(10, 662, asOf('RPG log ends:', live && extra?.log?.data?.to), 'small')}
+    ${text(10, 682, 'N/A and grey buttons: not in any', 'small')}${text(10, 698, 'public feed.', 'small')}
   </svg>`;
 }
 
@@ -187,11 +212,14 @@ function messages(report, { live, extra }) {
   const alarm = last ? `${shortDate(last.time)} [${clock(last.time)}] >> RDA ALARM ${last.cleared ? 'CLEARED' : 'ACTIVATED'}: ${last.text}`
     : s.summary.length ? `${shortDate(s.time)} [${clock(s.time)}] >> RDA ALARM GROUP ACTIVE: ${s.summary.join(', ').toUpperCase()}` : '';
   const tone = last ? alarmTone(last) : s.summary.length ? 'warn' : 'blank';
+  const gsm = live ? extra?.gsm?.data : null;
+  const rpgAlarm = gsm?.rpgAlarms.length
+    ? `<div class="line" data-view="rpglog"><b>RPG:</b><span class="lamp-warn">${esc(`${shortDate(gsm.time)} [${clock(gsm.time)}] >> RPG ALARM ACTIVE: ${gsm.rpgAlarms.join(', ').toUpperCase()}`)}</span></div>` : '';
   const note = extra?.notices?.data?.[0];
   const feedback = note && Date.now() - note.time < NOTICE_MS ? `${shortDate(note.time)} [${clock(note.time)}] >> ${note.text}` : '';
   return `<div class="line" data-view="console"><b>Feedback:</b><span class="lamp-blank">${esc(feedback)}</span></div>
     <div class="line"><b>Status:</b><span class="lamp-plain">${esc(status)}</span></div>
-    <div class="line" data-view="alarms"><b>Alarms:</b><span class="lamp-${tone}">${esc(alarm)}</span></div>`;
+    <div class="line" data-view="alarms"><b>Alarms:</b><span class="lamp-${tone}">${esc(alarm)}</span></div>${rpgAlarm}`;
 }
 
 // Simple drawings for the application buttons, on a 44 x 38 tile.
@@ -306,7 +334,23 @@ const VIEWS = {
               <td>${usDate(m.time)} ${clock(m.time).slice(0, 5)}</td><td>${esc(m.text)}</td></tr>`).join('')}</tbody></table></div>`
               : '<p class="note">No recent notices for this radar.</p>';
       return `<div class="top">${closeButton()}</div>${body}
-        <p class="note">Free text messages (FTM) the office sends about this radar, from the Iowa Environmental Mesonet. The RPG's own console log is not included.</p>`;
+        <p class="note">Free text messages (FTM) the office sends about this radar, from the Iowa Environmental Mesonet. The RPG's own log is under the RPG Status button.</p>`;
+    },
+  },
+  rpglog: {
+    title: 'RPG Status',
+    html(report, { live, extra }) {
+      const got = extra?.log;
+      const gsm = extra?.gsm?.data;
+      const head = live && gsm ? `<table>${row('State', gsm.rpgState ?? '—')}${row('Operability', gsm.rpgOper.join(', ') || '—')}${row('Weather mode', gsm.mode ?? '—')}${row('RPG alarms', gsm.rpgAlarms.join(', ') || 'None')}${row('As of', `${usDate(gsm.time)} ${clock(gsm.time)} UT`)}</table>` : '';
+      const body = !live ? '<p class="note">The RPG files are kept for the live radar only.</p>'
+        : !got ? '<p class="note">Reading the status log…</p>'
+          : got.error ? `<p class="error">${esc(got.error)}</p>`
+            : got.data ? `<div class="log"><table><thead><tr><th>Time (UT)</th><th>Status log message</th></tr></thead><tbody>${got.data.lines.slice(-200).reverse().map((l) => `<tr class="${/ALARM ACTIVATED|WARNING/.test(l.type) ? 'lamp-warn' : ''}">
+              <td>${clock(l.time)}</td><td>${esc(l.text)}</td></tr>`).join('')}</tbody></table></div>`
+              : '<p class="note">NOAA has no recent status log for this radar.</p>';
+      return `<div class="top">${closeButton()}</div>${head}${body}
+        <p class="note">The RPG's own files, posted by NOAA. The log arrives in three-hour batches, so it can run a few hours behind.</p>`;
     },
   },
   environ: {
@@ -331,8 +375,9 @@ const VIEWS = {
   },
   vcp: {
     title: 'VCP and Mode Control',
-    html(report) {
+    html(report, { live, extra }) {
       const { status: s, vcp } = report;
+      const set = live ? extra?.log?.data?.switching : null;
       const clear = CLEAR_AIR.includes(s.vcp);
       const inc = vcp?.velRes;
       return `<div class="top">${closeButton()}<span class="lock" title="Read only">🔒</span></div>
@@ -343,10 +388,10 @@ const VIEWS = {
             <p class="note">Selected ${s.vcpLocal ? 'at the radar (local)' : 'by the RPG (remote)'}</p>`)}
           ${group('Preset Configurations', `${drop('N/A')} ${dead('View/Edit')}`)}
         </div><div>
-          ${group('Control Mode Automation', `<p><b>Clear Air Switching:</b><br>${radio('Auto')}${radio('Manual')}</p>
-            <p><b>Precipitation Switching:</b><br>${radio('Auto')}${radio('Manual')}</p>
+          ${group('Control Mode Automation', `<p><b>Clear Air Switching:</b><br>${radio('Auto', set?.clear === 'Auto')}${radio('Manual', set?.clear === 'Manual')}</p>
+            <p><b>Precipitation Switching:</b><br>${radio('Auto', set?.precip === 'Auto')}${radio('Manual', set?.precip === 'Manual')}</p>
             ${group('Mode Automation Status', dead('View/Edit'))}`)}
-          ${group('Select Defaults', `<div class="pick">Mode: ${drop('--')}</div><div class="pick">VCP Mode A: ${drop('--')}</div><div class="pick">VCP Mode B: ${drop('--')}</div>`)}
+          ${group('Select Defaults', `<div class="pick">Mode: ${drop('--')}</div><div class="pick">VCP Mode A: ${drop(set?.precipVcp ?? '--')}</div><div class="pick">VCP Mode B: ${drop(set?.clearVcp ?? '--')}</div>`)}
           ${group('VCP Control', dead('Restart VCP'))}
         </div></div>
         <div class="foot"><button class="steel-btn" data-view="cuts">View Current VCP</button>${dead('View RPG VCP Definitions')}${dead('VCP Reference')}</div>`;

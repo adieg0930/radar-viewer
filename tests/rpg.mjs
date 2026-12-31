@@ -1,6 +1,7 @@
 // Radar status messages, alarm decoding and following the chunk feed.
 import { Sweep, filterAlarms } from '../js/rpg/panel.js';
 import assert from 'node:assert/strict';
+import { parseGsm, parseStatusLog, summarizeLog } from '../js/decode/rpgstat.js';
 import { readRpg, parseStatus, parseVcp } from '../js/decode/rpg.js';
 import { LiveStatus, emptyReport, merge, newReport } from '../js/rpg/status.js';
 
@@ -108,5 +109,41 @@ assert.equal(filterAlarms(log, none).length, 2);
 assert.deepEqual(filterAlarms(log, { ...none, off: new Set(['UTL']) }).map((a) => a.code), [98]);
 assert.deepEqual(filterAlarms(log, { ...none, search: 'generator' }).map((a) => a.code), [134]);
 assert.deepEqual(filterAlarms(log, { ...none, date: ['12', '31', ''], time: ['18', '', ''] }).map((a) => a.code), [98]);
+
+// ---- the RPG's status message and status log
+const gsm = new Uint8Array(30 + 18 + 4 + 178);
+const g = new DataView(gsm.buffer, 30);
+g.setUint16(0, 2); g.setUint16(2, DAY); g.setUint32(4, 3600);
+g.setInt16(18, -1); g.setUint16(20, 178);
+for (const [at, value] of [[4, 2], [8, 215], [58, 2 | 4], [60, 4 | 64], [62, 2], [64, 0]]) g.setUint16(18 + at, value);
+const msg = parseGsm(gsm);
+assert.equal(msg.time, (DAY - 1) * 86400000 + 3600000);
+assert.deepEqual([msg.mode, msg.vcp, msg.rpgState], ['Precip', 215, 'Operate']);
+assert.deepEqual(msg.rpgOper, ['Online', 'Maintenance Required']);
+assert.deepEqual(msg.rpgAlarms, ['Wideband Failure', 'RPG Input Buffer Load Shed']);
+assert.throws(() => parseGsm(new Uint8Array(40)));
+
+const xdr = (s) => {
+  const out = new Uint8Array(4 + Math.ceil(s.length / 4) * 4);
+  new DataView(out.buffer).setUint32(0, s.length);
+  out.set([...s].map((c) => c.charCodeAt(0)), 4);
+  return out;
+};
+const entry = (text) => [xdr('Msg Type'), xdr('Type=string; Value=RPG INFO;'), xdr(`${text}\n\0`)];
+const lines = parseStatusLog(new Uint8Array([
+  entry('Dec 31,26 [16:00:00] >>  MSF SETUP: PRECIP:A/215/20.0dBZ/ 160km^2,CLEAR AIR:M/ 35/20min,IMC:N/ 8hrs'),
+  entry('Dec 31,26 [17:00:00] >>  MODEL DATA: 12/31/26 16:00 RUC13  1hr Forecast Valid At 17Z Being Used By RPG'),
+  entry('Dec 31,26 [17:58:08] >>  MSF STATUS:     36km^2 > 20.0dBZ, in VCP 35, recommended CLEAR AIR mode is in use'),
+  entry('Dec 31,26 [18:00:00] >>  MSF STATUS:    139km^2 > 30.0dBZ, in VCP 35, recommend PRECIP mode for   0.0hrs'),
+].flat().flatMap((part) => [...part])));
+assert.equal(lines.length, 4);
+assert.equal(lines[0].time, Date.UTC(2026, 11, 31, 16));
+assert.equal(lines[0].type, 'RPG INFO');
+assert.deepEqual(summarizeLog(lines), {
+  switching: { precip: 'Auto', precipVcp: 215, clear: 'Manual', clearVcp: 35 },
+  conflict: true, modelValid: '17Z', to: Date.UTC(2026, 11, 31, 18),
+});
+assert.equal(summarizeLog(lines.slice(0, 3)).conflict, false);
+assert.deepEqual(summarizeLog([]), { switching: null, conflict: null, modelValid: null, to: null });
 
 console.log('rpg: ok');

@@ -221,3 +221,5 @@ dialog input[type="number"] { width: 80px; }
   #rpg .line span { font-size: 12px; }
   #rpg .cols { grid-template-columns: 1fr; gap: 0; }
 }
+#rpg .sub.rpglog > table { width: 100%; max-width: 420px; border-collapse: collapse; margin-bottom: 8px; }
+#rpg .sub.rpglog > table th, #rpg .sub.rpglog > table td { border: 1px solid #555; padding: 1px 6px; text-align: left; }

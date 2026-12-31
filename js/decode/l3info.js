@@ -1,6 +1,6 @@
-// Two Level III products that describe the radar's surroundings rather than
-// draw a picture: the VAD wind profile (48, NVW) and the melting layer (166,
-// N0M). Layouts from ICD 2620001.
+// Level III products read for what they say rather than drawn: the VAD wind
+// profile (48, NVW), the melting layer (166, N0M) and the hour's rain array
+// (170, DAA). Layouts from ICD 2620001.
 import { bunzip2 } from './bzip2.js';
 import { nexradDate } from './level2.js';
 
@@ -42,6 +42,13 @@ export function parseVad(u8) {
   }
   levels.sort((a, b) => a.ft - b.ft);
   return { time, alt, levels };
+}
+
+/** Whether the hour's rain array (170, DAA) holds any: its null-product flag is zero. */
+export function parseAccum(u8) {
+  const { dv, code, time } = open(u8);
+  if (code !== 170) throw new Error(`Not an accumulation array (product ${code})`);
+  return { time, accum: dv.getUint8(PDB + 41) === 0 };
 }
 
 /** Height (m above the radar) of the beam centre at a range, with standard refraction. */

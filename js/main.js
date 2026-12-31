@@ -1540,6 +1540,7 @@ function wireUi() {
     statusPanel.refresh();
   };
   $('btnStatus').onclick = toggle('rpg');
+  statusPanel.onClose = toggle('rpg');
   $('rpgClose').onclick = toggle('rpg');
   $('btnOptions').onclick = toggle('options');
   $('btnLightning').onclick = toggle('lightning');

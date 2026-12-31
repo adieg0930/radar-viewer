@@ -56,6 +56,7 @@ export class LiveStatus {
         chunks = after;
       }
     }
+    this.report.volumeStart = this.cur.time;
     let fresh = chunks.filter((c) => c.num >= this.cur.next);
     if (!fresh.length) return false;
     // joining mid-volume: the first chunk (status, VCP, performance) and the newest few
@@ -71,5 +72,6 @@ export class LiveStatus {
 
 /** The report of one whole volume file. */
 export async function fileStatus(bytes, decode) {
-  return merge(newReport(), readRpg(await decode(bytes), emptyReport()));
+  const got = readRpg(await decode(bytes), emptyReport());
+  return { ...merge(newReport(), got), volumeStart: got.status[0]?.time };
 }

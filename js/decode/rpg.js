@@ -29,6 +29,7 @@ export function parseStatus(dv) {
     utility: !!(power & 2),
     generatorOn: !!(power & 4),
     txPower: u(8), // average watts
+    moments: { r: !!(u(12) & 4), v: !!(u(12) & 8), w: !!(u(12) & 16) }, // being sent
     calibH: s(10) / 100,
     calibV: s(44) / 100,
     vcp: Math.abs(vcp),

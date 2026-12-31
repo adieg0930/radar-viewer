@@ -1,7 +1,7 @@
 // usage: node tests/warn.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { AlertFeed, groupOf, fromStormBased, fromStatements, fromCounties, covers, shapeIndex } from '../js/warn/feed.js';
+import { AlertFeed, productPage, groupOf, fromStormBased, fromStatements, fromCounties, covers, shapeIndex } from '../js/warn/feed.js';
 import { unwarnedType, meets, UNWARNED_DEFAULTS } from '../js/scan/unwarned.js';
 
 const load = (name) => JSON.parse(fs.readFileSync(new URL(`../data/${name}`, import.meta.url)));
@@ -70,6 +70,8 @@ assert.equal(got.alerts.length, 3, 'a failed refresh keeps the last answer');
 assert.deepEqual(got.failed.sort(), ['statements', 'warnings', 'watches']);
 got = await feed.at(Date.parse('2026-05-19T00:00:00Z'), false);
 assert.equal(got.alerts.length, 0, 'but never shows it for another time');
+
+assert.equal(productPage('202612311503-KMTR-WGUS86-FLSMTR'), 'https://mesonet.agron.iastate.edu/wx/afos/p.php?pil=FLSMTR&e=202612311503');
 
 // unwarned storms
 const cell = { tvs: 'NONE', mdaSR: null, dbz: 62, vil: 40, hSize: 0.75 };

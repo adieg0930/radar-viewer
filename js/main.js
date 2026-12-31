@@ -15,7 +15,7 @@ import { networksFor, latestAt, category } from './obs/metar.js';
 import { MetarFeed } from './obs/feed.js';
 import { drawStations } from './obs/plot.js';
 import { createScan } from './scan/ui.js';
-import { AlertFeed, GROUPS, covers, shapeIndex, productText } from './warn/feed.js';
+import { AlertFeed, GROUPS, covers, shapeIndex, productText, productPage } from './warn/feed.js';
 import { drawAlerts, colorOf } from './warn/layer.js';
 
 const $ = (id) => document.getElementById(id);
@@ -413,6 +413,8 @@ async function updateAlerts() {
   const result = await alertFeed.at(time, live);
   if (token !== alertToken) return;
   alertData = { ...result, time };
+  // a still frame is not asked for again by itself, so try again shortly
+  if (result.failed.length) queueAlerts(20000);
   syncLegend();
   draw();
 }
@@ -496,7 +498,9 @@ function showAlerts(lon, lat) {
         try {
           const text = await productText(a.productId);
           more.replaceWith(el('pre', text.replace(/[\x00-\x08\x0b-\x1f]/g, '').replace(/\n{3,}/g, '\n\n').trim()));
-        } catch { more.textContent = 'Text unavailable, tap to retry'; more.disabled = false; }
+        } catch {
+          more.replaceWith(el('a', 'Open the text on IEM ↗', { href: productPage(a.productId), target: '_blank', rel: 'noopener' }));
+        }
       };
       nodes.push(more);
     }

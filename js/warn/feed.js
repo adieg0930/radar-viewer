@@ -134,11 +134,21 @@ export function covers(alert, lon, lat) {
   return inside;
 }
 
-async function getJson(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout?.(30000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+/** fetch with one more try: the server drops a request now and then. */
+async function request(url, wait = 1500) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout?.(30000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res;
+    } catch (e) {
+      if (attempt) throw e;
+      await new Promise((done) => setTimeout(done, wait));
+    }
+  }
 }
+
+const getJson = async (url) => (await request(url)).json();
 
 const iso = (t) => new Date(t).toISOString().replace(/\.\d+Z$/, 'Z');
 const TTL = { sbw: 45000, sps: 90000, county: 120000 };
@@ -210,7 +220,11 @@ export function shapeIndex(counties, zones) {
 
 /** Full product text, for storm-based warnings and statements. */
 export async function productText(id) {
-  const res = await fetch(`${IEM}/api/1/nwstext/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout?.(20000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.text();
+  return (await request(`${IEM}/api/1/nwstext/${encodeURIComponent(id)}`)).text();
+}
+
+/** IEM's web page for a product, from an id like 202612311503-KMTR-WGUS86-FLSMTR. */
+export function productPage(id) {
+  const parts = String(id).split('-');
+  return `${IEM}/wx/afos/p.php?pil=${encodeURIComponent(parts[3] ?? '')}&e=${encodeURIComponent(parts[0])}`;
 }

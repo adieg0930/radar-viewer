@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>can a web page read this feed?</title>
+<pre id="out">checking…</pre>
+<script type="module">
+// For each ?u=<url>: can this page read it, how old is it, and what is in it.
+const urls = new URL(location).searchParams.getAll('u');
+const lines = [];
+for (const url of urls) {
+  try {
+    const r = await fetch(url, { cache: 'no-store' });
+    const b = new Uint8Array(await r.arrayBuffer());
+    lines.push(`OK ${r.status} ${b.length} bytes · modified ${r.headers.get('last-modified')} · ${url}`);
+    lines.push([...b].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 1600));
+  } catch (e) {
+    lines.push(`BLOCKED (${e.message}) · ${url}`);
+  }
+}
+document.getElementById('out').textContent = lines.join('\n');
+</script>
+<style>pre { white-space: pre-wrap; word-break: break-all; }</style>

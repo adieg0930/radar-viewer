@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>HRRR file format check</title>
+<pre id="out" style="white-space:pre-wrap;font-size:12px">working…</pre>
+<script type="module">
+  // How the archived HRRR files are stored, by year.
+  const lines = [], out = document.getElementById('out');
+  const say = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
+  const B = 'https://hrrrzarr.s3.amazonaws.com';
+  for (const [day, h] of [['20211211', '03'], ['20240725', '04'], ['20261230', '12']]) {
+    for (const [set, level, name] of [['sfc', 'surface', 'HGT'], ['sfc', '10m_above_ground', 'UGRD'], ['sfc', '2m_above_ground', 'TMP'], ['prs', '850mb', 'TMP'], ['prs', '850mb', 'UGRD']]) {
+      const url = `${B}/${set}/${day}/${day}_${h}z_anl.zarr/${level}/${name}/${level}/${name}`;
+      try {
+        const meta = await (await fetch(`${url}/.zarray`)).json();
+        const chunk = await fetch(`${url}/3.5`);
+        say(`${day} ${level} ${name}: ${meta.dtype} ${meta.chunks} ${meta.compressor?.id} chunk ${chunk.status} ${(await chunk.arrayBuffer()).byteLength} B`);
+      } catch (e) { say(`${day} ${level} ${name}: ${e.message}`); }
+    }
+  }
+  say('done');
+</script>

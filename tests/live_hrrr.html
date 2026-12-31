@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>HRRR file check</title>
+<pre id="out">reading…
+</pre>
+<script type="module">
+// Reads a few HRRR Zarr objects from the public bucket, to check access and layout.
+const BASE = 'https://hrrrzarr.s3.amazonaws.com';
+const out = document.getElementById('out');
+const say = (s) => { out.textContent += s + '\n'; };
+const d = new Date(Date.now() - 3 * 3600000);
+const day = d.toISOString().slice(0, 10).replaceAll('-', ''), hr = String(d.getUTCHours()).padStart(2, '0');
+const run = `${day}/${day}_${hr}z_anl.zarr`;
+for (const path of [`prs/${run}/850mb/TMP/850mb/TMP`, `prs/${run}/850mb/HGT/850mb/HGT`, `sfc/${run}/surface/HGT/surface/HGT`,
+  `sfc/${run}/surface/PRES/surface/PRES`, `sfc/${run}/2m_above_ground/DPT/2m_above_ground/DPT`]) {
+  try {
+    const meta = await (await fetch(`${BASE}/${path}/.zarray`)).text();
+    say(path.replace(run, '…') + '\n  ' + meta.replace(/\s+/g, ''));
+    const b = new Uint8Array(await (await fetch(`${BASE}/${path}/4.6`)).arrayBuffer());
+    const v = new DataView(b.buffer);
+    say(`  chunk 4.6: ${b.length} bytes, header ${[...b.slice(0, 4)]} nbytes ${v.getUint32(4, true)} block ${v.getUint32(8, true)} cbytes ${v.getUint32(12, true)}`);
+  } catch (e) { say(`${path}: ${e.message}`); }
+}
+say('done');
+</script>

@@ -35,11 +35,24 @@ async function download(url) {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-/** Chunk bytes -> the 150 x 150 values. */
+/** 16-bit floats -> 32-bit. */
+function widen(half) {
+  const out = new Float32Array(half.length);
+  for (let i = 0; i < half.length; i++) {
+    const h = half[i], e = (h >> 10) & 31, m = h & 1023;
+    const v = e === 0 ? m * 2 ** -24 : e === 31 ? (m ? NaN : Infinity) : (1024 + m) * 2 ** (e - 25);
+    out[i] = h & 0x8000 ? -v : v;
+  }
+  return out;
+}
+
+/** Chunk bytes -> the 150 x 150 values. Older analyses are stored in 16 bits. */
 export function values(bytes) {
   const raw = unblosc(bytes);
-  if (raw.length !== CHUNK * CHUNK * 4) throw new Error('unexpected chunk size');
-  return new Float32Array(raw.buffer, raw.byteOffset, CHUNK * CHUNK);
+  const n = CHUNK * CHUNK;
+  if (raw.length === n * 4) return new Float32Array(raw.buffer, raw.byteOffset, n);
+  if (raw.length === n * 2) return widen(new Uint16Array(raw.slice().buffer, 0, n));
+  throw new Error('unexpected chunk size');
 }
 
 export class Hrrr {

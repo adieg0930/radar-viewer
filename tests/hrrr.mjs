@@ -43,6 +43,12 @@ const get = async (url) => {
 };
 const now = Date.UTC(2026, 11, 31, 16, 17);
 assert.equal(values(raw(5))[22499], 5);
+// older analyses hold 16-bit floats: 0x3C00 = 1, 0xC248 = -3.14..., 0x66B6 = 1718
+const narrow = new Uint8Array(16 + 45000);
+narrow.set([2, 1, 2, 2]);
+new DataView(narrow.buffer).setUint32(4, 45000, true);
+[0x3c00, 0xc248, 0x66b6].forEach((v, i) => new DataView(narrow.buffer).setUint16(16 + 2 * i, v, true));
+assert.deepEqual([...values(narrow).slice(0, 4)], [1, -3.140625, 1718, 0]);
 
 const model = new Hrrr({ get, now: () => now });
 assert.deepEqual(model.peek(37.06, -88.77, now), { loading: true });

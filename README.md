@@ -202,16 +202,17 @@ The first use reads up to four volumes (tens of MB), then one for each new scan.
 
 ## Radar status
 
-The **Status** button opens a read-only window laid out like the RPG's
-Control/Status screen, built from the radar's own Level 2 messages: the radome
-with the elevation and azimuth being scanned, one line per VCP elevation,
-state and operability, alarm groups, power, and transmitter and calibration
-readings. The Alarms, Control, performance and VCP buttons open the detail.
-Live, it follows the real-time feed; in the archive it shows the volume on
-screen. The radar sends the wording of an alarm only when the alarm starts or
-clears, so usually only its group is known. RPG-side items (the RPG and user
-boxes, clutter regions, PRF, console messages) are not public and are greyed
-out.
+The **Status** button opens a read-only copy of the RPG's screens, filled from
+the radar's own Level 2 messages: the Control/Status window (radome with the
+elevation being scanned and a bar that closes as the cut finishes, VCP, SAILS,
+MRLE, MPDA, AVSET, performance check, CMD and calibration values), VCP and Mode
+Control (tap the radome or VCP table), RDA Alarms with device and text filters,
+RDA Control and RDA Performance Data. Live, it follows the real-time feed; in
+the archive it shows the volume on screen. The radar sends the wording of an
+alarm only when the alarm starts or clears, so usually only its group is known.
+Settings the RPG keeps to itself (switching modes, PRF mode, precipitation
+status, load shed, console messages and the like) show as N/A, and nothing here
+can control a radar.
 
 ## Color tables
 

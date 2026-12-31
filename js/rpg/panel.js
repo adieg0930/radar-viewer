@@ -1,16 +1,14 @@
-// The radar status window, laid out like the RPG's Control/Status screen, from
-// what the radar says about itself. Read only; RPG-side items are greyed out.
+// The radar status window, laid out like the RPG's Control/Status screen and
+// its VCP and RDA Alarms windows, from what the radar says about itself. Read
+// only; anything the RPG keeps to itself shows as N/A.
 import { LiveStatus, fileStatus } from './status.js';
 
 const POLL_MS = 4000;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const hms = (t) => `${new Date(t).toISOString().slice(11, 19)}Z`;
-const day = (t) => new Date(t).toISOString().slice(0, 10);
 const age = (t) => {
   const s = Math.max(0, Math.round((Date.now() - t) / 1000));
   return s < 90 ? `${s} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
 };
-const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 const row = (name, value) => `<tr><th>${name}</th><td>${esc(value)}</td></tr>`;
 const table = (rows) => `<table>${rows.join('')}</table>`;
 
@@ -23,31 +21,45 @@ function tiltLadder(vcp, current) {
   }).join('')}</div>`;
 }
 
-const stamp = (t) => `${new Date(t).toUTCString().slice(0, 16).replace(',', '')}  ${new Date(t).toISOString().slice(11, 19)} UT`;
-const OPER = ['On-line', 'Maint Reqd', 'Maint Mand', 'Inoperable'];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const iso = (t) => new Date(t).toISOString();
+const clock = (t) => iso(t).slice(11, 19);
+const usDate = (t) => `${iso(t).slice(5, 7)}/${iso(t).slice(8, 10)}/${iso(t).slice(2, 4)}`;
+const shortDate = (t) => `${MONTHS[new Date(t).getUTCMonth()].slice(0, 3)} ${new Date(t).getUTCDate()},${iso(t).slice(2, 4)}`;
+const longStamp = (t) => { const d = new Date(t); return `${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}  ${clock(t)} UT`; };
+const OPER = ['ONLINE', 'MAINT REQD', 'MAINT MAND', 'INOPERABLE'];
+const OPER_TONE = ['ok', 'warn', 'orange', 'bad'];
 const GROUPS = { 'Tower/utilities': 'UTL', Pedestal: 'PED', Transmitter: 'XMT', Receiver: 'RCV', 'RDA control': 'CTR', Communication: 'COM', 'Signal processor': 'SIG' };
-const alarmTone = (a) => (a.cleared ? 'ok' : a.severity === 'MaintenanceRequired' || a.severity === 'Secondary' ? 'warn' : 'bad');
+const DEVICES = { TowerUtilities: 'UTL', Pedestal: 'PED', Transmitter: 'XMT', Receiver: 'RCV', Control: 'CTR', Communications: 'COM', SignalProcessor: 'SIG' };
+const LEVELS = { Secondary: ['SEC', 'na'], MaintenanceRequired: ['MR', 'warn'], MaintenanceMandatory: ['MM', 'orange'], Inoperative: ['INOP', 'bad'] };
+const alarmTone = (a) => (a.cleared ? 'ok' : (LEVELS[a.severity]?.[1] ?? 'bad'));
+const CLEAR_AIR = [31, 32, 35];
 
-// ------------------------------------------------------------ the drawing
+// ------------------------------------------------------------ the main screen
 const text = (x, y, value, cls = '') => `<text x="${x}" y="${y}" class="${cls}">${esc(value)}</text>`;
 const rect = (x, y, w, h, cls) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" class="${cls}"/>`;
 /** A raised block: its shadowed sides, then the face. */
 const block = (x, y, w, h, cls) => `<path d="M${x} ${y}l9 -9h${w}v${h}l-9 9z" class="side"/>${rect(x, y, w, h, cls)}`;
-const button = (x, y, w, label, view, cls = 'blue') => `<g ${view ? `data-view="${view}" class="press"` : 'class="off"'}>
-  ${block(x, y, w, 26, view ? cls : 'grey')}${text(x + w / 2, y + 18, label, 'mid white')}</g>`;
-/** A labelled status cell, coloured by how it is doing. */
-const cell = (x, y, label, value, tone = 'ok', w = 190, split = 100) => `${rect(x, y, w, 21, 'label')}${rect(x + split, y, w - split, 21, `lamp-${tone}`)}
-  ${text(x + 5, y + 15, label)}${text(x + split + (w - split) / 2, y + 15, value, 'mid')}`;
+const button = (x, y, w, h, label, view, cls = 'blue') => `<g ${view ? `data-view="${view}" class="press"` : 'class="off"'}>
+  ${block(x, y, w, h, view ? cls : 'grey')}${text(x + w / 2, y + h / 2 + 5, label, 'mid white')}</g>`;
+/** A two-column table of status cells: [label, value, tone]. No value: N/A. */
+const cells = (x, y, w, split, rows, view = '') => `<g ${view ? `data-view="${view}" class="press"` : ''}>${rows.map(([label, value, tone], i) => {
+  const top = y + 20 * i, known = value !== null && value !== undefined;
+  return `${rect(x, top, split, 20, 'label')}${rect(x + split, top, w - split, 20, `lamp-${known ? tone : 'none'}`)}
+    ${text(x + 4, top + 15, label)}${text(x + split + (w - split) / 2, top + 15, known ? value : 'N/A', known ? 'mid' : 'mid dim')}`;
+}).join('')}</g>`;
 
-const RING = 2 * Math.PI * 46; // length of the bar round the radome
+const [CX, CY, R_DOME, R_BAR] = [155, 148, 58, 50];
+const RING = 2 * Math.PI * R_BAR; // length of the bar round the radome
 const bar = (swept) => `${(swept / 360 * RING).toFixed(1)} ${RING.toFixed(1)}`;
-const turn = (start) => `rotate(${(start - 90).toFixed(1)} 150 140)`; // a circle's path starts at 3 o'clock
+const turn = (start) => `rotate(${(start - 90).toFixed(1)} ${CX} ${CY})`; // a circle's path starts at 3 o'clock
 
 /** The radome: elevation in the middle, a dark bar that closes as the cut is scanned. */
 function radome(sweep) {
-  return `<circle cx="150" cy="140" r="54" class="dome"/>${sweep
-    ? `<circle cx="150" cy="140" r="46" class="sweep" transform="${turn(sweep.start)}" stroke-dasharray="${bar(sweep.swept)}"/>` : ''}
-    <text x="150" y="148" class="mid big elev">${sweep ? sweep.elev.toFixed(1) : '--'}</text>`;
+  return `<g data-view="vcp" class="press"><circle cx="${CX}" cy="${CY}" r="${R_DOME}" class="dome"/>${sweep
+    ? `<circle cx="${CX}" cy="${CY}" r="${R_BAR}" class="sweep" transform="${turn(sweep.start)}" stroke-dasharray="${bar(sweep.swept)}"/>` : ''}
+    <text x="${CX}" y="${CY + 10}" class="mid big elev">${sweep ? sweep.elev.toFixed(1) : '--'}</text></g>`;
 }
 
 const FILL = 20; // degrees per second, about the antenna's own pace
@@ -88,129 +100,233 @@ function fan(vcp, radial) {
   if (!vcp) return '';
   const now = radial ? vcp.cuts[radial.cut - 1]?.angle.toFixed(1) : null;
   const angles = [...new Set(vcp.cuts.map((c) => c.angle.toFixed(1)))].sort((a, b) => (a === now) - (b === now));
-  return angles.map((a) => {
-    const t = a * 1.8 * Math.PI / 180;
-    return `<line x1="${(150 + 54 * Math.cos(t)).toFixed(1)}" y1="${(140 - 54 * Math.sin(t)).toFixed(1)}" x2="${(150 + 200 * Math.cos(t)).toFixed(1)}" y2="${(140 - 200 * Math.sin(t)).toFixed(1)}" class="${a === now ? 'ray now' : 'ray'}"/>`;
-  }).join('');
+  const end = (a, r) => { const t = a * 1.8 * Math.PI / 180; return [(CX + r * Math.cos(t)).toFixed(1), (CY - r * Math.sin(t)).toFixed(1)]; };
+  return `<g data-view="vcp" class="press">${angles.map((a) => {
+    const [x1, y1] = end(a, R_DOME), [x2, y2] = end(a, 262);
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" class="${a === now ? 'ray now' : 'ray'}"/>`;
+  }).join('')}</g>`;
+}
+
+/** What the RPG calls "Perf Check In": pending, running, or the time left. */
+function perfCheck(s, p) {
+  if (s.perfCheck) return [s.perfCheck.toUpperCase(), 'warn'];
+  const left = p ? Math.round((p.checkTime - s.time) / 60000) : 0;
+  return left > 0 && left < 48 * 60 ? [`${Math.floor(left / 60)}h ${String(left % 60).padStart(2, '0')}m`, 'ok'] : [null];
 }
 
 function drawing(report, { site, live, sweep }) {
   const { status: s, performance: p, vcp } = report;
   const radial = live ? report.radial : null;
-  const oper = `${s.state}/${OPER[s.level]}`;
-  const route = p && p.route !== 'Not installed' && p.route !== '—' ? p.route : '';
-  const data = (y, name, on) => `${rect(186, y, 92, 13, on ? 'lamp-ok' : 'grey')}${text(190, y + 11, name, 'small')}`;
-  return `<svg viewBox="0 0 540 590" role="img" aria-label="${esc(site)} radar status diagram">
-    ${rect(96, 6, 330, 23, 'label')}${text(261, 23, `${site}: ${stamp(radial?.time ?? s.time)}`, 'mid')}
-    ${s.summary.map((g, i) => `<g data-view="alarms" class="press">${rect(8, 40 + i * 24, 42, 20, 'lamp-bad')}${text(29, 55 + i * 24, GROUPS[g] ?? g, 'mid white')}</g>`).join('')}
+  const moments = report.radial?.moments ?? { ...s.moments, d: false };
+  const route = p && !['Not installed', 'Normal', '—'].includes(p.route) ? p.route : '';
+  const active = (on, label) => (on ? [label, 'ok'] : ['DISABLED', 'warn']);
+  const mpda = vcp?.cuts.some((c) => c.mpda);
+  const flow = (y, name, on) => `${rect(208, y, 108, 15, on ? 'lamp-ok' : 'lamp-blank')}${text(212, y + 12, name, 'small')}`;
+  return `<svg viewBox="0 0 680 712" role="img" aria-label="${esc(site)} radar status diagram">
+    ${rect(4, 4, 336, 22, 'label')}${text(172, 20, longStamp(radial?.time ?? s.time), 'mid')}
+    ${s.summary.map((g, i) => `<g data-view="alarms" class="press">${rect(8, 38 + i * 24, 42, 20, 'lamp-bad')}${text(29, 53 + i * 24, GROUPS[g] ?? g, 'mid white')}</g>`).join('')}
     ${fan(vcp, radial)}
-    <path d="M118 195L190 195L190 372L118 372ZM118 195L190 254L118 313L190 372M190 195L118 254L190 313L118 372M118 254H190M118 313H190M154 195V372" class="steel"/>
+    ${cells(76, 42, 158, 54, [['State:', s.state.toUpperCase(), s.state === 'Operate' ? 'ok' : 'warn'], ['Oper:', OPER[s.level], OPER_TONE[s.level]]], 'control')}
+    <path d="M112 210H198V420H112ZM112 210L198 280L112 350L198 420M198 210L112 280L198 350L112 420M112 280H198M112 350H198M155 210V420" class="steel"/>
+    ${rect(108, 204, 94, 9, 'side')}
     ${radome(radial && (sweep ?? radial))}
-    <g data-view="alarms" class="press">${rect(62, 62, 176, 22, `lamp-${['ok', 'warn', 'orange', 'bad'][s.level]}`)}${text(150, 78, oper, 'mid')}</g>
-    ${button(240, 46, 92, `VCP ${s.vcpLocal ? 'L' : 'R'}${s.vcp}`, vcp ? 'vcp' : '')}
-    ${cell(374, 42, 'SAILS:', vcp?.sails ? `×${vcp.sails}` : 'OFF', vcp?.sails ? 'ok' : 'na', 160, 92)}
-    ${cell(374, 63, 'AVSET:', s.avset === 'Enabled' ? 'ON' : 'OFF', s.avset === 'Enabled' ? 'ok' : 'warn', 160, 92)}
-    ${cell(374, 84, 'Super Res:', s.superRes === 'Enabled' ? 'ON' : 'OFF', s.superRes === 'Enabled' ? 'ok' : 'warn', 160, 92)}
-    ${report.volumeStart ? text(240, 172, `Volume start: ${stamp(report.volumeStart)}`, 'small') : ''}
-    <g data-view="performance" class="press">${block(10, 392, 76, 92, s.onGenerator ? 'red' : 'blue')}
-      <path d="M22 450V408M70 440V402M18 418L76 404M18 432L76 418" class="wire"/>
-      ${text(48, 476, s.generatorOn || s.onGenerator ? 'Gen On' : 'Gen Off', 'mid white')}</g>
-    <path d="M86 420L118 372" class="steel"/>
-    ${block(108, 372, 78, 150, 'green')}${text(147, 392, 'RDA', 'mid white')}
-    ${button(115, 404, 64, 'Control', 'control')}
-    ${button(115, 448, 64, 'Alarms', 'alarms', s.summary.length ? 'red' : 'blue')}
-    ${data(440, 'R', s.moments.r)}${data(455, 'V', s.moments.v)}${data(470, 'W', s.moments.w)}
-    <path d="M190 345H285" class="wire"/>${route ? `${rect(194, 320, 88, 20, route === 'Normal' ? 'lamp-ok' : 'lamp-warn')}${text(238, 335, route === 'Normal' ? 'Route: OK' : route === 'Down' ? 'Route: DOWN' : 'Backup link', 'mid small')}` : ''}
-    ${cell(256, 250, 'RDA State:', s.state.toUpperCase(), s.state === 'Operate' ? 'ok' : 'warn', 208, 84)}
-    ${cell(256, 271, 'Mode:', s.mode.toUpperCase(), s.mode === 'Operational' ? 'ok' : 'warn', 208, 84)}
-    ${block(280, 316, 82, 182, 'green')}${text(321, 336, 'RPG', 'mid white')}
-    ${button(287, 350, 68, 'Control')}${button(287, 394, 68, 'Products')}${button(287, 438, 68, 'Status')}
-    ${rect(364, 424, 82, 14, 'grey')}
-    ${block(448, 316, 82, 140, 'green')}${text(489, 336, 'USERS', 'mid white')}
-    ${button(455, 350, 68, 'Comms')}${button(455, 394, 68, 'Products')}
-    ${text(405, 516, 'RPG and users: not public', 'mid small')}
-    ${cell(8, 535, 'Control:', s.control.startsWith('RPG') ? 'RPG' : s.control.startsWith('Local o') ? 'LOCAL' : 'EITHER', 'ok', 170, 100)}
-    ${cell(8, 562, 'Power:', s.onGenerator ? 'GENERATOR' : 'UTILITY', s.onGenerator ? 'bad' : 'ok', 170, 76)}
-    ${cell(186, 535, 'Clutter Det:', s.cmd ? 'ON' : 'OFF', s.cmd ? 'ok' : 'warn', 166, 104)}
-    ${cell(186, 562, 'Transmitter:', (p?.transmitter ?? '--').toUpperCase(), !p ? 'na' : p.transmitter === 'Ready' ? 'ok' : 'warn', 170, 101)}
-    ${cell(360, 535, 'Calib H:', `${s.calibH.toFixed(2)}`, 'na', 174, 104)}
-    ${cell(360, 562, 'ZDR offset:', p ? p.zdrOffset.toFixed(2) : '--', 'na', 174, 104)}
+    ${report.volumeStart ? text(226, 290, `Volume Start: ${shortDate(report.volumeStart)}  ${clock(report.volumeStart)} UT`, '') : ''}
+    ${cells(448, 28, 228, 112, [
+    ['VCP:', s.vcp, 'blank'],
+    ['AVSET:', ...(s.avset === 'Enabled' ? ['ENABLED', 'ok'] : ['DISABLED', 'warn'])],
+    ['SAILS:', ...active(vcp?.sails, `ACTIVE/${vcp?.sails}`)],
+    ['MRLE:', ...active(vcp?.mrle, `ACTIVE/${vcp?.mrle}`)],
+    ['Add MPDA:', ...active(mpda, 'ENABLED')],
+    ['PRF Mode:', null],
+    ['Perf Check In:', ...perfCheck(s, p)],
+  ], 'vcp')}
+    ${cells(456, 184, 212, 134, [['Mode Conflict:', null], ['Clear Air Switch:', null], ['Precip Switch:', null]])}
+    <path d="M198 368H326" class="wire thin"/>${text(226, 363, 'RPG', '')}
+    ${route ? `${rect(210, 376, 100, 18, 'lamp-warn')}${text(260, 390, route === 'Down' ? 'Route: DOWN' : 'Backup link', 'mid small')}` : ''}
+    ${cells(322, 318, 132, 50, [['State:', null], ['Oper:', null]])}
+    <g data-view="performance" class="press">${block(6, 448, 76, 116, s.onGenerator ? 'red' : 'blue')}
+      <path d="M26 462V528M54 452V518" class="pole"/><path d="M10 512L64 462M20 516L74 466M14 472L44 462M32 476L62 466" class="wire thin"/>
+      ${text(44, 554, s.generatorOn || s.onGenerator ? 'Gen On' : 'Gen Off', 'mid white')}</g>
+    <path d="M82 456L112 420" class="wire thin"/>
+    ${block(108, 428, 100, 170, 'green')}${text(158, 444, 'RDA', 'mid')}${text(158, 462, site, 'mid')}
+    ${button(120, 478, 76, 38, 'Control', 'control')}
+    ${button(120, 544, 76, 38, 'Alarms', 'alarms', s.summary.length ? 'red' : 'blue')}
+    ${rect(208, 492, 110, 72, 'side')}
+    ${flow(494, 'R', moments.r)}${flow(511, 'V', moments.v)}${flow(528, 'W', moments.w)}${flow(545, 'D', moments.d)}
+    ${block(326, 370, 106, 222, 'green')}${text(379, 388, 'RPG', 'mid')}
+    ${button(340, 418, 78, 40, 'Control')}${button(340, 478, 78, 40, 'Products')}${button(340, 538, 78, 40, 'Status')}
+    ${rect(432, 506, 114, 16, 'side')}${rect(432, 510, 114, 10, 'grey')}
+    ${block(546, 456, 106, 96, 'green')}${text(599, 474, 'USERS', 'mid')}
+    ${button(560, 490, 78, 42, 'Comms')}
+    ${cells(450, 562, 226, 128, [
+    ['Precip Status:', null], ['VAD Update:', null], ['Model Update:', null],
+    ['CMD:', ...(s.cmd ? ['ENABLED', 'ok'] : ['DISABLED', 'warn'])],
+    ['Load Shed:', null],
+    ['H Delta dBZ0:', `${s.calibH.toFixed(2)} dB`, 'ok'],
+    ['V Delta dBZ0:', `${s.calibV.toFixed(2)} dB`, 'ok'],
+  ])}
+    ${text(10, 662, 'N/A and grey buttons: kept at the forecast', 'small')}${text(10, 678, 'office, not in the public radar data.', 'small')}
   </svg>`;
 }
 
-/** The two message lines along the bottom of the window. */
-function messages(report, { live, since }) {
+/** The message lines along the bottom of the window. */
+function messages(report, { live }) {
   const s = report.status, radial = live ? report.radial : null;
-  const cut = radial && report.vcp ? ` of ${report.vcp.cuts.length}` : '';
-  const state = radial
-    ? `[${hms(radial.time)}] Cut ${radial.cut}${cut} · ${radial.elev.toFixed(1)}° · az ${Math.round(radial.az)}° ${COMPASS[Math.round(radial.az / 22.5) % 16]} (${age(radial.time)})`
-    : `[${day(s.time)} ${hms(s.time)}] ${live ? 'Waiting for radials' : 'Archive volume'}`;
+  const at = radial?.time ?? s.time;
+  const extras = [report.vcp?.sails ? `SAILSx${report.vcp.sails}` : '', report.vcp?.mrle ? `MRLEx${report.vcp.mrle}` : '', s.avset === 'Enabled' ? 'AVSET' : ''].filter(Boolean).join(' ');
+  const where = radial
+    ? `Cut: ${radial.cut}${report.vcp ? `/${report.vcp.cuts.length}` : ''} (${radial.elev.toFixed(1)}° az ${Math.round(radial.az)}°) `
+    : `${live ? 'Waiting for radials' : 'Archive volume'} `;
+  const status = `${shortDate(at)} [${clock(at)}] >> ${where}VCP: ${s.vcp} ${extras}${radial ? ` · ${age(radial.time)}` : ''}`;
   const last = report.alarms[0];
-  const alarm = last ? `[${hms(last.time)}] ${last.cleared ? 'RDA ALARM CLEARED' : 'RDA ALARM ACTIVATED'}: ${last.text}`
-    : s.summary.length ? `RDA alarm groups active: ${s.summary.join(', ').toUpperCase()}`
-      : `No RDA alarms active${live ? ` (watching since ${hms(since)})` : ''}`;
-  const tone = last ? alarmTone(last) : s.summary.length ? 'warn' : 'na';
-  return `<div class="line"><b>Status:</b><span class="lamp-na">${esc(state)}</span></div>
+  const alarm = last ? `${shortDate(last.time)} [${clock(last.time)}] >> RDA ALARM ${last.cleared ? 'CLEARED' : 'ACTIVATED'}: ${last.text}`
+    : s.summary.length ? `${shortDate(s.time)} [${clock(s.time)}] >> RDA ALARM GROUP ACTIVE: ${s.summary.join(', ').toUpperCase()}` : '';
+  const tone = last ? alarmTone(last) : s.summary.length ? 'warn' : 'blank';
+  return `<div class="line"><b>Feedback:</b><span class="lamp-blank"></span></div>
+    <div class="line"><b>Status:</b><span class="lamp-plain">${esc(status)}</span></div>
     <div class="line" data-view="alarms"><b>Alarms:</b><span class="lamp-${tone}">${esc(alarm)}</span></div>`;
 }
 
+// Simple drawings for the application buttons, on a 44 x 38 tile.
+const ICONS = {
+  base: '<circle cx="22" cy="9" r="7" fill="#fff" stroke="none"/><path d="M15 17H29V30H15ZM15 17L29 30M29 17L15 30"/>',
+  clutter: '<path d="M22 0V38M0 19H44M25 4L37 3L40 12L30 16ZM6 23L18 22L12 34Z"/>',
+  bypass: '<circle cx="22" cy="17" r="13"/><circle cx="22" cy="17" r="6"/><path d="M22 2V32M7 17H37"/>',
+  prf: '<circle cx="11" cy="10" r="7" fill="#fff" stroke="none"/><path d="M6 19H16V30H6ZM22 8V12M27 6V14M32 4V16M37 2V18"/>',
+  perf: '<circle cx="22" cy="14" r="13" fill="#fff" stroke="none"/><path d="M14 9H30M12 14H32M14 19H30" style="stroke:#4a6f9c"/><path d="M13 28H31V37H13ZM13 28L31 37M31 28L13 37"/>',
+  console: '<path d="M7 4H37V26H7ZM12 9H32M12 14H32M12 19H26M5 32H39"/>',
+  environ: '<path d="M32 2V36M32 9L24 5M32 20L24 17M32 31L24 29M6 30Q18 26 20 6"/>',
+  blockage: '<path d="M2 32L14 10L22 24L30 6L42 32"/><path d="M10 17L14 10L18 17M26 14L30 6L34 14" style="stroke-width:4"/>',
+  misc: '<text x="7" y="15">M</text><text x="17" y="24">I</text><text x="22" y="31">S</text><text x="31" y="36">C</text>',
+};
 const APPS = [
-  ['Base Data Display', 'close', 'BASE'], ['Clutter Regions', '', 'CLTR'], ['Bypass Map Display', '', 'BYP'],
-  ['PRF Selection', '', 'PRF'], ['RDA Performance Data', 'performance', 'PERF'], ['VCP and Cuts', 'vcp', 'VCP'],
-  ['Console Messages', '', 'MSG'], ['Environmental Data', '', 'ENV'],
+  ['Base Data Display', 'close', 'base'], ['Clutter Regions', '', 'clutter'], ['Bypass Map Display', '', 'bypass'],
+  ['PRF Control', '', 'prf'], ['RDA Performance Data', 'performance', 'perf'], ['Console Messages', '', 'console'],
+  ['Environmental Data', '', 'environ'], ['Blockage Data Display', '', 'blockage'], ['Miscellaneous', '', 'misc'],
 ];
-const apps = () => `<div class="apps"><h4>Applications</h4>${APPS.map(([name, view, icon]) => `<button ${view ? `data-view="${view}"` : 'disabled title="Not in the public data"'}><i>${icon}</i>${name}</button>`).join('')}</div>`;
+const apps = () => `<div class="apps">${APPS.map(([name, view, icon]) => `<button ${view ? `data-view="${view}"` : 'disabled title="Not in the public data"'}>
+  <svg viewBox="0 0 44 38" class="icon ${icon}">${ICONS[icon]}</svg>${name}</button>`).join('')}</div>`;
 
-// ------------------------------------------------------------ the sub-windows
+// ------------------------------------------------------------ the other windows
+const closeButton = (view = 'main') => `<button class="steel-btn" data-view="${view}">Close</button>`;
+const radio = (label, on) => `<span class="radio${on ? ' on' : ''}"><i></i>${label}</span>`;
+const drop = (value) => `<span class="drop">${esc(value)} ▾</span>`;
+const group = (title, inner) => `<fieldset><legend>${title}</legend>${inner}</fieldset>`;
+const dead = (label) => `<button class="steel-btn" disabled>${label}</button>`;
+
+const clearFilter = () => ({ off: new Set(), date: ['', '', ''], time: ['', '', ''], search: '' });
+
+/** Alarms from the log that pass the window's filter. */
+export function filterAlarms(alarms, f) {
+  const wanted = f.search.trim().toUpperCase();
+  return alarms.filter((a) => {
+    const t = iso(a.time);
+    const parts = [t.slice(5, 7), t.slice(8, 10), t.slice(0, 4), t.slice(11, 13), t.slice(14, 16), t.slice(17, 19)];
+    return !f.off.has(DEVICES[a.device])
+      && [...f.date, ...f.time].every((v, i) => !v.trim() || Number(v) === Number(parts[i]))
+      && (!wanted || `${a.text} ${a.code}`.toUpperCase().includes(wanted));
+  });
+}
+
 const VIEWS = {
-  alarms(report, { live, since }) {
-    const s = report.status;
-    return `<h4>RDA Alarms</h4>${s.summary.length
-      ? `<p>${s.summary.map((a) => `<span class="lamp-bad">${esc(a)}</span>`).join(' ')}</p>` : '<p>No alarm groups active.</p>'}
-      ${report.alarms.length
-    ? `<ul>${report.alarms.map((a) => `<li><span class="lamp-${alarmTone(a)}">${hms(a.time)}</span> ${a.cleared ? 'Cleared: ' : ''}${esc(a.text)} <small>#${a.code}</small></li>`).join('')}</ul>`
-    : `<p class="note">The radar sends an alarm's wording only when it starts or clears. None received ${live ? `since ${hms(since)}` : 'in this volume'}.</p>`}`;
+  vcp: {
+    title: 'VCP and Mode Control',
+    html(report) {
+      const { status: s, vcp } = report;
+      const clear = CLEAR_AIR.includes(s.vcp);
+      const inc = vcp?.velRes;
+      return `<div class="top">${closeButton()}<span class="lock" title="Read only">🔒</span></div>
+        <div class="cols"><div>
+          <p><b>Velocity Increment:</b><br>${radio('0.97 kts', inc === 0.5)}${radio('1.94 kts', inc === 1)}</p>
+          ${group('Download VCP from RPG', `<div class="pick"><b>Precipitation Mode:</b>${drop(clear ? '--' : s.vcp)}</div><div class="pick"><b>Clear Air Mode:</b>${drop(clear ? s.vcp : '--')}</div>`)}
+          ${group('Current VCP', `<div class="white">VCP ${s.vcp}${report.volumeStart ? ` @ ${usDate(report.volumeStart)} - ${clock(report.volumeStart)} UT` : ''}</div>
+            <p class="note">Selected ${s.vcpLocal ? 'at the radar (local)' : 'by the RPG (remote)'}</p>`)}
+          ${group('Preset Configurations', `${drop('N/A')} ${dead('View/Edit')}`)}
+        </div><div>
+          ${group('Control Mode Automation', `<p><b>Clear Air Switching:</b><br>${radio('Auto')}${radio('Manual')}</p>
+            <p><b>Precipitation Switching:</b><br>${radio('Auto')}${radio('Manual')}</p>
+            ${group('Mode Automation Status', dead('View/Edit'))}`)}
+          ${group('Select Defaults', `<div class="pick">Mode: ${drop('--')}</div><div class="pick">VCP Mode A: ${drop('--')}</div><div class="pick">VCP Mode B: ${drop('--')}</div>`)}
+          ${group('VCP Control', dead('Restart VCP'))}
+        </div></div>
+        <div class="foot"><button class="steel-btn" data-view="cuts">View Current VCP</button>${dead('View RPG VCP Definitions')}${dead('VCP Reference')}</div>`;
+    },
   },
-  control(report) {
-    const s = report.status;
-    return `<h4>RDA Control (read only)</h4>${table([
-      row('State', s.state), row('Operability', s.operability), row('Control', s.control), row('Mode', s.mode),
-      row('VCP chosen', s.vcpLocal ? 'At the radar (local)' : 'From the RPG (remote)'),
-      row('AVSET', s.avset), row('Super resolution', s.superRes), row('Clutter decision', s.cmd ? 'Enabled' : 'Disabled'),
-      ...(s.perfCheck ? [row('Performance check', s.perfCheck)] : []), row('RDA build', s.build),
-    ])}`;
+  cuts: {
+    title: 'Current VCP',
+    html(report, { live }) {
+      const { vcp, radial } = report;
+      return `<div class="top">${closeButton('vcp')}</div>${vcp
+        ? `<p><b>VCP ${vcp.number}${vcp.sails ? ` · SAILS ×${vcp.sails}` : ''}${vcp.mrle ? ` · MRLE ×${vcp.mrle}` : ''}</b></p>
+          ${tiltLadder(vcp, live ? radial?.cut : 0)}<p class="note">CS surveillance, CD Doppler. Purple outline: a repeated SAILS or MRLE cut.</p>`
+        : '<p>No VCP message in this data.</p>'}`;
+    },
   },
-  performance(report, { fahrenheit }) {
-    const { status: s, performance: p } = report;
-    if (!p) return '<h4>RDA Performance Data</h4><p>No performance message in this data.</p>';
-    const temp = (c) => (Number.isFinite(c) && Math.abs(c) < 90
-      ? `${(fahrenheit ? c * 1.8 + 32 : c).toFixed(1)} °${fahrenheit ? 'F' : 'C'}` : '—');
-    const num = (v, unit, digits = 0) => (Number.isFinite(v) ? `${v.toFixed(digits)} ${unit}` : '—');
-    return `<h4>Transmitter and receiver</h4>${table([
-      row('Transmitter', p.transmitter), row('Peak power', num(p.peakPower, 'kW')), row('Average power', num(s.txPower, 'W')),
-      row('Noise temp H / V', `${num(p.noiseH, 'K')} / ${num(p.noiseV, 'K')}`),
-      row('Calibration H / V', `${num(s.calibH, 'dB', 2)} / ${num(s.calibV, 'dB', 2)}`), row('ZDR offset', num(p.zdrOffset, 'dB', 2)),
-    ])}<h4>Site</h4>${table([
-      row('Shelter', temp(p.shelterTemp)), row('Outside', temp(p.outsideTemp)), row('Radome', temp(p.radomeTemp)),
-      row('Transmitter air', temp(p.transmitterTemp)), row('Generator shelter', temp(p.generatorTemp)),
-      row('Generator fuel', `${p.fuel}%`), row('Generator switch', p.generatorAuto ? 'Auto' : 'Manual'),
-      row('Radome hatch', p.radomeHatchOpen ? 'Open' : 'Closed'), row('Route to RPG', p.route),
-    ])}`;
+  alarms: {
+    title: 'RDA Alarms',
+    html(report, { live, since, filter = clearFilter() }) {
+      const s = report.status;
+      const list = filterAlarms(report.alarms, filter);
+      const box = (d) => `<label><input type="checkbox" data-dev="${d}"${filter.off.has(d) ? '' : ' checked'}>${d}</label>`;
+      const field = (name, i, v, hint, size) => `<input data-f="${name}${i}" value="${esc(v)}" placeholder="${hint}" size="${size}" inputmode="numeric">`;
+      return `<div class="top">${closeButton()}<b>Maximum Displayable Alarms:</b> <span class="drop">40</span></div>
+        <div class="filters">
+          ${group('Device', `<div class="devs">${['RCV', 'CTR', 'PED', 'SIG', 'UTL', 'XMT', 'COM'].map(box).join('')}<button class="grey-btn" data-act="none">None</button></div>`)}
+          ${group('Filter Parameters', `<div>MM/DD/YYYY ${field('date', 0, filter.date[0], 'MM', 2)}/${field('date', 1, filter.date[1], 'DD', 2)}/${field('date', 2, filter.date[2], 'YYYY', 4)}</div>
+            <div>HH:MM:SS ${field('time', 0, filter.time[0], 'HH', 2)}:${field('time', 1, filter.time[1], 'MM', 2)}:${field('time', 2, filter.time[2], 'SS', 2)}</div>
+            <div>Search: <input data-f="search" value="${esc(filter.search)}" size="12"> <button class="steel-btn" data-act="filter">Filter</button> <button class="steel-btn" data-act="clear">Clear</button></div>`)}
+        </div>
+        <div class="legend"><b>Alarm Code Color:</b>${Object.values(LEVELS).map(([name, tone]) => `<span class="lamp-${tone}">${name}</span>`).join('')}</div>
+        <div class="log"><table><thead><tr><th>RDA Date/Time</th><th>Device</th><th>Type</th><th>Code</th><th>Description</th></tr></thead><tbody>${list.map((a) => `<tr class="lamp-${alarmTone(a)}">
+          <td>${usDate(a.time)} ${clock(a.time)}</td><td>${DEVICES[a.device] ?? ''}</td><td>${a.kind}</td><td>${a.code}</td><td>${a.cleared ? 'CLEARED: ' : ''}${esc(a.text)}</td></tr>`).join('')}</tbody></table>
+          ${s.summary.length ? `<p class="note">Active alarm groups now: <b>${esc(s.summary.join(', '))}</b></p>` : ''}
+          ${list.length ? '' : `<p class="note">${report.alarms.length ? 'No alarms match the filter.'
+    : `The radar sends an alarm's wording only when it starts or clears. None received ${live ? `since ${clock(since)} UT` : 'in this volume'}.`}</p>`}
+        </div>
+        <p class="keyline">Type: E = Edge Detect, O = Occurrence, F = Filtered Occurrence</p>`;
+    },
   },
-  vcp(report, { live }) {
-    const { vcp, radial } = report;
-    if (!vcp) return '<h4>VCP</h4><p>No VCP message in this data.</p>';
-    return `<h4>VCP ${vcp.number}${vcp.sails ? ` · SAILS ×${vcp.sails}` : ''}${vcp.mrle ? ` · MRLE ×${vcp.mrle}` : ''}</h4>
-      ${tiltLadder(vcp, live ? radial?.cut : 0)}<p class="note">CS surveillance, CD Doppler. Purple outline: a repeated SAILS or MRLE cut.</p>`;
+  control: {
+    title: 'RDA Control',
+    html(report) {
+      const s = report.status;
+      return `<div class="top">${closeButton()}<span class="lock" title="Read only">🔒</span></div>${table([
+        row('State', s.state), row('Operability', s.operability), row('Control', s.control), row('Mode', s.mode),
+        row('VCP chosen', s.vcpLocal ? 'At the radar (local)' : 'From the RPG (remote)'),
+        row('AVSET', s.avset), row('Super resolution', s.superRes), row('Clutter decision', s.cmd ? 'Enabled' : 'Disabled'),
+        ...(s.perfCheck ? [row('Performance check', s.perfCheck)] : []), row('RDA build', s.build),
+      ])}`;
+    },
+  },
+  performance: {
+    title: 'RDA Performance Data',
+    html(report, { fahrenheit }) {
+      const { status: s, performance: p } = report;
+      if (!p) return `<div class="top">${closeButton()}</div><p>No performance message in this data.</p>`;
+      const temp = (c) => (Number.isFinite(c) && Math.abs(c) < 90
+        ? `${(fahrenheit ? c * 1.8 + 32 : c).toFixed(1)} °${fahrenheit ? 'F' : 'C'}` : '—');
+      const num = (v, unit, digits = 0) => (Number.isFinite(v) ? `${v.toFixed(digits)} ${unit}` : '—');
+      return `<div class="top">${closeButton()}</div><h4>Transmitter and receiver</h4>${table([
+        row('Transmitter', p.transmitter), row('Peak power', num(p.peakPower, 'kW')), row('Average power', num(s.txPower, 'W')),
+        row('Noise temp H / V', `${num(p.noiseH, 'K')} / ${num(p.noiseV, 'K')}`),
+        row('Calibration H / V', `${num(s.calibH, 'dB', 2)} / ${num(s.calibV, 'dB', 2)}`), row('ZDR offset', num(p.zdrOffset, 'dB', 2)),
+      ])}<h4>Site</h4>${table([
+        row('Shelter', temp(p.shelterTemp)), row('Outside', temp(p.outsideTemp)), row('Radome', temp(p.radomeTemp)),
+        row('Transmitter air', temp(p.transmitterTemp)), row('Generator shelter', temp(p.generatorTemp)),
+        row('Generator fuel', `${p.fuel}%`), row('Generator switch', p.generatorAuto ? 'Auto' : 'Manual'),
+        row('Radome hatch', p.radomeHatchOpen ? 'Open' : 'Closed'), row('Route to RPG', p.route),
+      ])}`;
+    },
   },
 };
 
+/** The window for `view`: its title, whether it is a pop-up, and its contents. */
 export function render(report, view, info) {
-  if (!report.status) return '<p class="note">No status message in this data.</p>';
-  const inner = VIEWS[view]
-    ? `<div class="sub"><button data-view="main">‹ Back</button>${VIEWS[view](report, info)}</div>`
-    : drawing(report, info);
-  return `<div class="hci"><div class="main">${inner}</div>${apps()}</div>${messages(report, info)}`;
+  if (!report.status) return { title: 'RPG Control/Status', sub: true, main: '<p class="note">No status message in this data.</p>', msgs: '' };
+  const v = VIEWS[view];
+  return v
+    ? { title: v.title, sub: true, main: `<div class="sub ${view}">${v.html(report, info)}</div>`, msgs: '' }
+    : { title: 'RPG Control/Status', sub: false, main: drawing(report, info), msgs: messages(report, info) };
 }
 
 export class StatusPanel {
@@ -225,24 +341,63 @@ export class StatusPanel {
     this.file = null; // { id, report }
     this.timer = 0;
     this.busy = false;
-    this.shown = '';
+    this.shown = { main: '', msgs: '' };
+    this.filter = clearFilter();
     this.view = 'main';
     this.last = null; // { report, info } on screen
     this.sweep = new Sweep();
     this.frame = 0;
     body.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-act]')?.getAttribute('data-act');
+      if (act) { this._filter(act); return; }
       const view = e.target.closest('[data-view]')?.getAttribute('data-view');
       if (!view) return;
       if (view === 'close') { this.onClose?.(); return; }
       this.view = view;
       this._draw();
+      this.el.scrollTop = 0;
     });
+    body.addEventListener('change', (e) => {
+      const dev = e.target.getAttribute('data-dev');
+      if (!dev) return;
+      if (e.target.checked) this.filter.off.delete(dev); else this.filter.off.add(dev);
+      this._draw();
+    });
+    body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.hasAttribute('data-f')) this._filter('filter'); });
+  }
+
+  _filter(act) {
+    const read = (name) => this.body.querySelector(`[data-f="${name}"]`)?.value ?? '';
+    if (act === 'clear') this.filter = clearFilter();
+    else if (act === 'none') this.filter.off = new Set(Object.values(DEVICES));
+    else {
+      Object.assign(this.filter, { date: [0, 1, 2].map((i) => read(`date${i}`)), time: [0, 1, 2].map((i) => read(`time${i}`)), search: read('search') });
+    }
+    this.shown.main = ''; // the typed boxes are rebuilt even if the list is the same
+    this._draw();
   }
 
   _draw() {
     if (!this.last) return;
     const { report, info } = this.last;
-    this._show(render(report, this.view, { ...info, sweep: this.sweep.now }));
+    const out = render(report, this.view, { ...info, sweep: this.sweep.now, filter: this.filter });
+    let hci = this.body.querySelector('.hci');
+    if (!hci) {
+      this.body.innerHTML = `<div class="hci"><div class="main"></div>${apps()}<div class="msgs"></div></div>`;
+      hci = this.body.querySelector('.hci');
+      this.shown = { main: '', msgs: '' };
+    }
+    hci.classList.toggle('popup', out.sub);
+    // only what changed is rebuilt, so typing in a filter box is left alone
+    for (const part of ['main', 'msgs']) {
+      if (out[part] !== this.shown[part]) hci.querySelector(`.${part}`).innerHTML = this.shown[part] = out[part];
+    }
+    this._title(out.title);
+  }
+
+  _title(title) {
+    const h = this.el.querySelector('header h3');
+    if (h && h.firstChild.textContent !== `${title} `) h.firstChild.textContent = `${title} `;
   }
 
   /** Fill the bar between reads of the feed. */
@@ -287,8 +442,10 @@ export class StatusPanel {
     this.timer = setTimeout(() => this._tick(), delay);
   }
 
+  /** A plain note in place of the window. */
   _show(html) {
-    if (html !== this.shown) this.body.innerHTML = this.shown = html;
+    this.body.innerHTML = html;
+    this.shown = { main: '', msgs: '' };
   }
 
   async _tick() {

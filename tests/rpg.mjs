@@ -1,5 +1,5 @@
 // Radar status messages, alarm decoding and following the chunk feed.
-import { Sweep } from '../js/rpg/panel.js';
+import { Sweep, filterAlarms } from '../js/rpg/panel.js';
 import assert from 'node:assert/strict';
 import { readRpg, parseStatus, parseVcp } from '../js/decode/rpg.js';
 import { LiveStatus, emptyReport, merge, newReport } from '../js/rpg/status.js';
@@ -99,5 +99,14 @@ for (let i = 0; i < 10 && sw.now.cut === 1; i++) sw.step(0.2);
 assert.deepEqual([sw.now.cut, sw.now.swept], [2, 0]);
 for (let i = 0; i < 20; i++) sw.step(0.5);
 assert.deepEqual([sw.now.swept, sw.now.start], [60, 300]);
+
+// ---- the alarm window's filters
+const log = [{ time: Date.UTC(2026, 11, 31, 18, 5, 9), device: 'Transmitter', code: 98, text: 'WAVEGUIDE PRESSURE' },
+  { time: Date.UTC(2026, 11, 30, 2, 0, 0), device: 'TowerUtilities', code: 134, text: 'GENERATOR FAIL' }];
+const none = { off: new Set(), date: ['', '', ''], time: ['', '', ''], search: '' };
+assert.equal(filterAlarms(log, none).length, 2);
+assert.deepEqual(filterAlarms(log, { ...none, off: new Set(['UTL']) }).map((a) => a.code), [98]);
+assert.deepEqual(filterAlarms(log, { ...none, search: 'generator' }).map((a) => a.code), [134]);
+assert.deepEqual(filterAlarms(log, { ...none, date: ['12', '31', ''], time: ['18', '', ''] }).map((a) => a.code), [98]);
 
 console.log('rpg: ok');

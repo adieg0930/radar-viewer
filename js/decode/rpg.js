@@ -16,8 +16,8 @@ export function parseStatus(dv) {
   for (let o = 52; o < 80; o += 2) {
     const raw = u(o), code = raw & 0x7fff;
     if (!code) continue;
-    const [severity, device, text] = ALARMS[code] ?? ['', '', `Alarm code ${code}`];
-    alarms.push({ code, cleared: !!(raw & 0x8000), severity, device, text });
+    const [severity, device, text, kind] = ALARMS[code] ?? ['', '', `Alarm code ${code}`, ''];
+    alarms.push({ code, cleared: !!(raw & 0x8000), severity, device, text, kind });
   }
   return {
     state: one(u(0), [[2, 'Start-up'], [4, 'Standby'], [8, 'Restart'], [16, 'Operate']]),
@@ -69,6 +69,7 @@ export function parseVcp(dv) {
   if (dv.byteLength < 22 || dv.getUint16(2) !== 2) return null;
   const number = dv.getUint16(4), count = dv.getUint16(6), extra = dv.getUint16(18);
   if (!count || dv.byteLength < 22 + 46 * count) return null;
+  const velRes = { 2: 0.5, 4: 1 }[dv.getUint8(10)] ?? 0; // m/s
   const cuts = [];
   for (let i = 0; i < count; i++) {
     const o = 22 + 46 * i, sup = dv.getUint16(o + 28);
@@ -79,6 +80,7 @@ export function parseVcp(dv) {
     });
   }
   return {
+    velRes,
     number, cuts,
     sails: extra & 1 ? (extra >> 1) & 7 : 0,
     mrle: extra & 16 ? (extra >> 5) & 7 : 0,
@@ -92,6 +94,20 @@ const PARSERS = { 2: parseStatus, 3: parsePerformance, 5: parseVcp };
  * status messages in time order, the latest performance data and VCP, and the
  * newest radial seen (which shows where the antenna is).
  */
+/** Which kinds of data one radial carries: reflectivity, velocity, width, dual pol. */
+function radialMoments(u8, dv, s) {
+  const got = { r: false, v: false, w: false, d: false };
+  const kinds = { REF: 'r', VEL: 'v', 'SW ': 'w', ZDR: 'd', PHI: 'd', RHO: 'd' };
+  const count = s + 32 <= u8.length ? Math.min(10, dv.getUint16(s + 30)) : 0;
+  for (let i = 0; i < count && s + 36 + 4 * i <= u8.length; i++) {
+    const b = s + dv.getUint32(s + 32 + 4 * i);
+    if (b <= s || b + 4 > u8.length) continue;
+    const k = kinds[String.fromCharCode(u8[b + 1], u8[b + 2], u8[b + 3])];
+    if (k) got[k] = true;
+  }
+  return got;
+}
+
 export function readRpg(records, into = { status: [], performance: null, vcp: null, radial: null }) {
   for (const u8 of records) {
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
@@ -108,7 +124,7 @@ export function readRpg(records, into = { status: [], performance: null, vcp: nu
             // how far round this cut the antenna has come, and where it began
             const swept = status === 2 || status === 4 ? 360 : Math.min(360, num * spacing);
             const start = (az - (num - 1) * spacing + 720) % 360;
-            into.radial = { time, az, status, cut: u8[s + 22], elev: dv.getFloat32(s + 24), start, swept };
+            into.radial = { time, az, status, cut: u8[s + 22], elev: dv.getFloat32(s + 24), start, swept, moments: radialMoments(u8, dv, s) };
           }
         }
         pos += 12 + size * 2;

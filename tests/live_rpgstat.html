@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>live RPG status files</title>
+<style>pre { white-space: pre-wrap; font: 11px monospace; }</style>
+<pre id="out">loading…</pre>
+<script type="module">
+// What the two relayed RPG files say right now. ?site=KPAH[&find=<regex>][&v=N]
+import { parseGsm, parseStatusLog } from '../js/decode/rpgstat.js';
+const q = new URL(location).searchParams;
+const site = q.get('site') || 'KPAH';
+const find = q.get('find') ? new RegExp(q.get('find'), 'i') : null;
+const out = [];
+const iso = (ms) => new Date(ms).toISOString().slice(5, 19);
+for (const [kind, parse] of [['gsm', parseGsm], ['log', parseStatusLog]]) {
+  try {
+    const r = await fetch(`https://radar-status-relay.adieg0930.workers.dev/${kind}/${site}`, { cache: 'no-store' });
+    const body = new Uint8Array(await r.arrayBuffer());
+    out.push(`${kind}: ${r.status}, ${body.length} bytes, modified ${r.headers.get('last-modified')}`);
+    if (!r.ok) continue;
+    const parsed = parse(body);
+    if (kind === 'gsm') { out.push(JSON.stringify({ ...parsed, time: iso(parsed.time) })); continue; }
+    out.push(`${parsed.length} lines, ${parsed.length ? `${iso(parsed[0].time)} to ${iso(parsed.at(-1).time)}` : ''}`);
+    if (find) {
+      for (const e of parsed.filter((e) => find.test(e.text)).slice(-60)) out.push(`${iso(e.time)} [${e.type}] ${e.text}`);
+    } else {
+      const kinds = new Map();
+      for (const e of parsed) {
+        const key = e.text.replace(/[-\d.]+/g, '#').slice(0, 36);
+        kinds.set(key, [e, (kinds.get(key)?.[1] ?? 0) + 1]);
+      }
+      for (const [e, n] of kinds.values()) out.push(`${n}× ${iso(e.time)} [${e.type}] ${e.text.slice(0, 170)}`);
+    }
+  } catch (e) {
+    out.push(`${kind}: ${e.message}`);
+  }
+}
+document.getElementById('out').textContent = out.join('\n');
+</script>

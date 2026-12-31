@@ -108,6 +108,28 @@ point B. Drag either marker to fine tune it; a third right-click starts over and
 Model data starts in March 2021. Turn the readout off, or switch to °F, in Options.
 Open-Meteo is free for non-commercial use only and limits request rates.
 
+## SCAN tables
+
+**SCAN** opens the storm CELL and MESO tables under the map, laid out like AWIPS SCAN: the same
+columns, coloring thresholds, sorting and trend graphs.
+
+- Tap a column header to sort (again to reverse). **Rank** goes back to the radar's own order.
+- Tap a storm ID to center on it. Tap a number for its trend over the last hour.
+- Right click or long press an ID for the trend set (dbz, vil, cgRate; meso: llVr, llgtg, maxVr).
+- Storm IDs are drawn on the map; tap one to select its row.
+
+Where the values come from:
+
+- Storm and meso attributes: the radar's own NCR and NMD products.
+- cape, sreh: GFS via Open-Meteo at the cell (sreh is computed, 0-3 km, Bunkers right mover).
+- polh, svrwx, hvyPr: from digital VIL resampled to 4 km. East of 85°W polh and svrwx use the AWIPS
+  regression. West of it they use AWIPS's VIL-only values, marked `*`, because the western
+  regression as published gives nonsense with metric freezing levels.
+- cgRate: NLDN 5 minute density within 10 km (CONUS). pPos shows N/A: no public polarity data.
+- TVS is flagged in the CELL table, but there are no TVS or DMD detail tables.
+
+`tests/live_scan.html?site=KPAH` shows the tables alone, without the map.
+
 ## Color tables
 
 **Color tables** accepts GRLevelX `.pal` files (`Color`, `Color4`, `SolidColor`, `RF`,
@@ -142,6 +164,7 @@ and give it a table in `js/color/defaults.js`.
     python3 tests/compare_metpy.py <level2 or level3 files>
     python3 tests/compare_dealias.py <level2 file>
     python3 tests/browser.py <MetPy staticdata dir> <screenshot dir>
+    node tests/scan.mjs <MetPy staticdata dir>
     node tests/rapid.mjs <directory of real-time chunk files>
     python3 tests/browser_rapid.py <directory of real-time chunk files> <screenshot dir>
     node tests/lightning.mjs <GLM .nc file> [<MRMS .grib2.gz file>]

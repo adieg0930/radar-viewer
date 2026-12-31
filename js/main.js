@@ -14,6 +14,7 @@ import { measure, intensityOdds } from './tools/couplet.js';
 import { networksFor, latestAt, category } from './obs/metar.js';
 import { MetarFeed } from './obs/feed.js';
 import { drawStations } from './obs/plot.js';
+import { createScan } from './scan/ui.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -320,6 +321,7 @@ async function show() {
   columnCache.id = '';
   queueReadout();
   queueMetar();
+  queueScan();
   await updateLightning();
 }
 
@@ -355,6 +357,33 @@ async function updateMetar() {
 }
 
 const metarNow = () => (state.view.zoom < METAR_MIN_ZOOM ? [] : latestAt(metarFeed.obs, lightningTime()));
+
+// SCAN tables follow the frame on screen; live, they take the newest storm data
+const scan = createScan({
+  parent: stage,
+  onSelect: (row) => {
+    state.view.cx = mercX(row.lon); state.view.cy = mercY(row.lat);
+    state.view.zoom = Math.max(state.view.zoom, 9);
+    viewChanged();
+  },
+  onChange: () => draw(),
+});
+let scanTimer;
+function queueScan(delay = 500) {
+  clearTimeout(scanTimer);
+  if (!scan.isOpen() || state.playing || state.localFile) return;
+  scanTimer = setTimeout(() => {
+    const newest = state.live && state.frame >= state.frames.length - 1;
+    const time = newest ? Date.now() : state.frames[state.frame]?.time ?? endTime();
+    scan.refresh(state.site, time, `${state.site}:${newest ? 'live:' : ''}${Math.floor(time / 60000)}`);
+  }, delay);
+}
+function setScan(open) {
+  scan.setOpen(open);
+  $('btnScan').classList.toggle('on', open);
+  if (open && state.localFile) status('SCAN tables need site data, not an opened file', true);
+  queueScan(0);
+}
 
 function drawMetars(rect, index) {
   metarDrawn[index] = state.metar ? drawStations(ctx, rect, metarNow(), (lon, lat) => project(rect, lon, lat),
@@ -628,6 +657,7 @@ function render() {
     drawMetars(rect, i);
     if (o.rings) drawRings(rect, panel);
     if (o.sites) drawSites(rect);
+    scan.draw(ctx, rect, (lon, lat) => project(rect, lon, lat));
     drawCouplet(rect, i);
     drawLegend(rect, panel, colors);
     drawCursor(rect, panel, colors, i);
@@ -1170,13 +1200,14 @@ function wireUi() {
     else if (e.key === 'ArrowLeft') { stop(); stepFrame(-1); }
     else if (e.key === 'ArrowRight') { stop(); stepFrame(1); }
     else if (e.key === ' ') play();
-    else if (e.key === 'Escape') { metarPick = null; clearCouplet(); }
+    else if (e.key === 'Escape') { metarPick = null; scan.closeTrend(); clearCouplet(); }
     else if (e.key.toLowerCase() === 'p') { $('panels').value = { 1: 2, 2: 4, 4: 1 }[state.nPanels]; $('panels').onchange({ target: $('panels') }); }
     else if (e.key >= '1' && e.key <= '9' && list[e.key - 1]) setProduct(list[e.key - 1].id);
     else return;
     e.preventDefault();
   };
   $('coupletClear').onclick = clearCouplet;
+  $('btnScan').onclick = () => { setScan(!scan.isOpen()); $('btnScan').blur(); };
   $('btnMetar').classList.toggle('on', state.metar);
   $('btnMetar').onclick = () => setMetar(!state.metar);
   $('metarText').onclick = () => { metarPick = null; draw(); };
@@ -1272,7 +1303,9 @@ function wirePointer() {
       }
     }
     if (i !== state.active) { state.active = i; syncProductUi(); syncTiltUi(); }
-    if (hit) metarPick = null; else pickMetar(x, y, i, (e.pointerType === 'touch' ? 24 : 12) * Math.max(1, state.opts.metarSize / 100));
+    const reach = e.pointerType === 'touch' ? 24 : 12;
+    if (hit || scan.pick(x, y, (lon, lat) => project(rect, lon, lat), reach)) metarPick = null;
+    else pickMetar(x, y, i, reach * Math.max(1, state.opts.metarSize / 100));
     if (hit && (hit.id !== state.site || state.localFile)) setSite(hit.id, false);
     setCursor(x, y);
     draw();
@@ -1338,7 +1371,8 @@ async function init() {
     if (due && state.live && !state.playing && !state.localFile && !document.hidden) loadTimeline(true);
   }, 20000);
   setInterval(() => { if (state.live && !state.playing && !document.hidden && state.ltg.some((l) => l.visible)) updateLightning(); }, 20000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) queueMetar(); });
+  setInterval(() => { if (state.live && !document.hidden) queueScan(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); } });
   queueMetar();
 }
 

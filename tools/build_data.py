@@ -28,6 +28,15 @@ geo = json.loads(subprocess.run(['node', '-e', js], capture_output=True, text=Tr
 dump('counties.json', geo['counties'])
 dump('states.json', geo['states'])
 
+# county polygons with names, for the SCAN table's county column
+js = f"""
+const t=require('{modules}/topojson-client'); const c=require('{modules}/us-atlas/counties-10m.json');
+const ring=(l)=>l.map(p=>[+p[0].toFixed(3),+p[1].toFixed(3)]).filter((p,i,a)=>!i||p[0]!==a[i-1][0]||p[1]!==a[i-1][1]);
+console.log(JSON.stringify(t.feature(c,c.objects.counties).features.filter(f=>f.geometry).map(f=>
+ [f.properties.name,(f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates).flat().map(ring)])));
+"""
+dump('county_names.json', json.loads(subprocess.run(['node', '-e', js], capture_output=True, text=True, check=True).stdout))
+
 roads = []
 for f in json.load(open(roads_file))['features']:
     p, g = f['properties'], f['geometry']

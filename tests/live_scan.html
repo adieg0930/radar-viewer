@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCAN tables only</title>
+<link rel="stylesheet" href="../css/style.css">
+</head>
+<body>
+<!-- The SCAN tables on live data without the map (needs no WebGL).
+     live_scan.html?site=KPAH or ?site=KTLX&time=2026-05-01T22:00Z -->
+<div id="top"></div>
+<script type="module">
+  import { createScan } from '../js/scan/ui.js';
+  const q = new URLSearchParams(location.search);
+  const site = (q.get('site') || 'KPAH').toUpperCase();
+  const scan = createScan({ parent: document.getElementById('top'), onSelect: () => {}, onChange: () => {} });
+  scan.setOpen(true);
+  document.getElementById('scan').style.height = '100dvh';
+  scan.refresh(site, Date.parse(q.get('time')) || Date.now(), site);
+</script>
+</body>
+</html>

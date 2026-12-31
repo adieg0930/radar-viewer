@@ -4,6 +4,7 @@ import { CELL_COLUMNS, MESO_COLUMNS, TREND_SETS, format, cellColor, sortRows } f
 import { ScanData } from './data.js';
 import { drawTrend, GRAPH_W, GRAPH_H } from './trend.js';
 import { createHeader } from './header.js';
+import { floating } from './window.js';
 import { unwarnedType, UNWARNED_COLORS } from './unwarned.js';
 import { covers } from '../warn/feed.js';
 
@@ -31,9 +32,9 @@ const TIPS = {
 
 /**
  * `onSelect(row)` centers the map on a storm; `onChange()` redraws it.
- * `parent` receives the window, placed under the map.
+ * The window floats over the map.
  */
-export function createScan({ parent, onSelect, onChange, data = new ScanData(), warnings, inCwa }) {
+export function createScan({ onSelect, onChange, data = new ScanData(), warnings, inCwa }) {
   const state = {
     open: false, tab: 'CELL', site: null, result: null, error: '', busy: false, request: '',
     sort: { CELL: null, MESO: null }, selected: { CELL: null, MESO: null }, trend: null,
@@ -46,21 +47,23 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData(), 
     onChange: () => onChange(),
     reload: () => { state.request = ''; state.busy = false; if (state.asked) refresh(...state.asked); },
   });
-  const size = el('button', { id: 'scanSize', textContent: '⤢', title: 'Taller or shorter' });
+  const size = el('button', { id: 'scanSize', textContent: '⤢', title: 'Bigger or smaller' });
   const close = el('button', { textContent: '✕', title: 'Close', id: 'scanClose' });
   const note = el('div', { id: 'scanNote' });
   const table = el('table', { id: 'scanTable' });
   const scroll = el('div', { id: 'scanScroll' }, table);
+  const bar = el('header', { title: 'Drag to move' }, title, size, close);
+  const grip = el('div', { id: 'scanGrip', title: 'Drag to resize' });
   const root = el('section', { id: 'scan', hidden: true },
-    el('header', {}, title, size, close), header.bar, scroll, note);
+    bar, header.bar, scroll, el('footer', {}, note, grip));
   const graphs = el('div', { id: 'trendBody' });
   const graphTitle = el('span');
   const popup = el('section', { id: 'trend', hidden: true },
     el('header', {}, graphTitle, el('button', { textContent: '✕', title: 'Close', id: 'trendClose', onclick: () => closeTrend() })), graphs);
-  parent.after(root);
-  document.body.append(popup);
+  document.body.append(root, popup);
 
-  size.onclick = () => root.classList.toggle('tall');
+  const frame = floating(root, bar, grip, 'scanWindow');
+  size.onclick = () => frame.toggleSize();
 
   const columns = () => TABS[state.tab].columns;
   const allRows = () => state.result?.current?.[TABS[state.tab].rows] ?? [];
@@ -254,6 +257,7 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData(), 
   function setOpen(open) {
     state.open = open;
     root.hidden = !open;
+    if (open) frame.place();
     if (!open) { header.closeMenu(); closeTrend(); data.cancel(); state.busy = false; state.request = ''; } else render();
     onChange();
   }

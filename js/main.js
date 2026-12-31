@@ -515,7 +515,6 @@ function showAlerts(lon, lat) {
 const scan = createScan({
   warnings: (time, live) => alertFeed.at(live ? Date.now() : time, live),
   inCwa: (site, lon, lat) => inCwa(site, lon, lat),
-  parent: stage,
   onSelect: (row) => {
     state.view.cx = mercX(row.lon); state.view.cy = mercY(row.lat);
     state.view.zoom = Math.max(state.view.zoom, 9);

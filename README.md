@@ -131,7 +131,8 @@ The starting thresholds are this viewer's own, not an office's AWIPS settings.
 
 ## SCAN tables
 
-**SCAN** opens the storm CELL and MESO tables under the map, laid out like AWIPS SCAN: the same
+**SCAN** opens the storm CELL and MESO tables in a window over the map (drag its title bar to move it, its corner to resize it, and scroll
+inside it), laid out like AWIPS SCAN: the same
 columns, coloring thresholds, sorting and trend graphs.
 
 - The menu bar follows AWIPS: **File** (save or restore your settings), **Configurations**,

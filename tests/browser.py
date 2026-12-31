@@ -7,6 +7,10 @@ from playwright.sync_api import sync_playwright
 data, shots = sys.argv[1], sys.argv[2]
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 os.makedirs(shots, exist_ok=True)
+# every script must be in index.html's recheck list, or an update could run half old
+page = open(os.path.join(root, 'index.html')).read()
+missing = [f for f in glob.glob('js/**/*.js', root_dir=root, recursive=True) if f"'{f}'" not in page]
+assert not missing, f'add to the list in index.html: {missing}'
 L2 = open(f'{data}/KTLX20130520_201643_V06.gz', 'rb').read()
 l2keys = {f'2013/05/20/KTLX/KTLX20130520_{t}_V06.gz': L2 for t in ('200356', '200819', '201228', '201643')}
 l3map = {'N0B': 'N0Q', 'N0G': 'N0U', 'N2U': 'N2U', 'N2B': 'N2Q', 'N0S': 'N0S', 'N0X': 'N0X', 'N0C': 'N0C', 'N0K': 'N0K', 'N0H': 'N0H', 'EET': 'EET', 'DVL': 'DVL', 'DAA': 'DAA', 'NBC': 'NBC'}

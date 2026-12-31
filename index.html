@@ -92,6 +92,35 @@
   </div>
 </dialog>
 
-<script type="module" src="js/main.js"></script>
+  <script type="module">
+    // Browsers may reuse a file for 10 minutes after an update (GitHub Pages does),
+    // which can leave a new page running old code. Recheck every script first.
+    const files = [
+      'js/color/defaults.js',
+      'js/color/pal.js',
+      'js/data/rpc.js',
+      'js/data/s3.js',
+      'js/decode/bzip2.js',
+      'js/decode/bzworker.js',
+      'js/decode/level2.js',
+      'js/decode/level3.js',
+      'js/env/profile.js',
+      'js/lightning/glm.js',
+      'js/lightning/grib.js',
+      'js/lightning/layers.js',
+      'js/lightning/worker.js',
+      'js/main.js',
+      'js/products/dealias.js',
+      'js/products/derived.js',
+      'js/products/field.js',
+      'js/products/registry.js',
+      'js/render/geo.js',
+      'js/render/gl.js',
+      'js/vendor/jsfive.js',
+      'js/worker.js',
+    ];
+    await Promise.all(files.map((f) => fetch(f, { cache: 'no-cache' }).catch(() => {})));
+    await import('./js/main.js');
+  </script>
 </body>
 </html>

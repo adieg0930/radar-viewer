@@ -16,7 +16,10 @@ export function startBox(view) {
   return clampBox({ x: narrow ? 4 : 8, y: view.h - h - (narrow ? 4 : 8), w, h }, view);
 }
 
-/** `handle` moves the window, `grip` sizes it. Returns {place, toggleSize}. */
+/**
+ * `handle` moves the window, `grip` sizes it. Returns {place, fit, toggleSize}.
+ * Until a width is chosen with the grip, the window takes the width given to fit().
+ */
 export function floating(root, handle, grip, key) {
   const view = () => ({ w: window.innerWidth, h: window.innerHeight });
   let box = null;
@@ -25,13 +28,18 @@ export function floating(root, handle, grip, key) {
     if (['x', 'y', 'w', 'h'].every((k) => Number.isFinite(s?.[k]))) box = s;
   } catch { /* nothing saved */ }
   let small = null; // the box to go back to after making it big
+  let wanted = 0; // the width that shows every column
 
   // the saved box is kept as chosen; only what is shown is squeezed to the screen
   function place() {
     box ??= startBox(view());
-    const b = clampBox(box, view());
+    const b = clampBox(box.sized || !wanted ? box : { ...box, w: wanted }, view());
     Object.assign(root.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
     return b;
+  }
+  function fit(width) {
+    wanted = width;
+    if (!root.hidden) place();
   }
   const keep = () => { try { localStorage.setItem(key, JSON.stringify(box)); } catch { /* not allowed */ } };
 
@@ -42,7 +50,10 @@ export function floating(root, handle, grip, key) {
       const from = place(), x = e.clientX, y = e.clientY;
       part.setPointerCapture(e.pointerId);
       const move = (m) => {
-        box = clampBox(change(from, m.clientX - x, m.clientY - y), view());
+        const dx = m.clientX - x;
+        // a few pixels of wobble while changing the height is not choosing a width
+        const sized = box.sized || (part === grip && Math.abs(dx) > 8);
+        box = { ...clampBox(change(from, dx, m.clientY - y), view()), sized };
         small = null;
         place();
       };
@@ -64,12 +75,13 @@ export function floating(root, handle, grip, key) {
 
   function toggleSize() {
     if (small) { box = small; small = null; } else {
-      small = place();
+      small = { ...place(), sized: box.sized };
       const v = view();
-      box = clampBox({ x: small.x, y: 8, w: Math.max(small.w, Math.min(1100, v.w - 8)), h: v.h - 16 }, v);
+      const width = Math.max(small.w, Math.min(Math.max(1100, wanted), v.w - 8));
+      box = { ...clampBox({ x: small.x, y: 8, w: width, h: v.h - 16 }, v), sized: true };
     }
     place();
     keep();
   }
-  return { place, toggleSize };
+  return { place, fit, toggleSize };
 }

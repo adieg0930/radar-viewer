@@ -65,6 +65,21 @@ export function createScan({ onSelect, onChange, data = new ScanData(), warnings
   const frame = floating(root, bar, grip, 'scanWindow');
   size.onclick = () => frame.toggleSize();
 
+  // the window is as wide as its columns, drawn closer together on a small screen
+  function naturalWidth() {
+    table.style.cssText = 'width: max-content; min-width: 0';
+    const width = table.offsetWidth;
+    table.style.cssText = '';
+    return width + scroll.offsetWidth - scroll.clientWidth + 4; // scrollbar and border
+  }
+  function fitWidth() {
+    table.classList.remove('tight');
+    let width = naturalWidth();
+    if (width > window.innerWidth - 8) { table.classList.add('tight'); width = naturalWidth(); }
+    frame.fit(Math.min(width, window.innerWidth - 8));
+  }
+  window.addEventListener('resize', () => { if (state.open) fitWidth(); });
+
   const columns = () => TABS[state.tab].columns;
   const allRows = () => state.result?.current?.[TABS[state.tab].rows] ?? [];
   // CWA Filter drops storms outside the forecast area; null means it cannot tell yet
@@ -199,6 +214,7 @@ export function createScan({ onSelect, onChange, data = new ScanData(), warnings
       })));
     table.replaceChildren(el('thead', {}, head), el('tbody', {}, ...body));
     scroll.onscroll = endPress;
+    fitWidth();
 
     const lines = [];
     if (header.settings.unwarned.on && warned.failed) lines.push('Warnings could not be read, so Unwarned is not marking storms.');

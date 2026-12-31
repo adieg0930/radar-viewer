@@ -190,7 +190,8 @@ async function level2Field(key, product) {
   const live = isRapidKey(key);
   const summary = live ? rapid.summary : summaries.get(key) || await loadVolume(key);
   if (!summary) return null;
-  if (L2_PRODUCTS.find((x) => x.id === product)?.volume) return volumeField(key, summary, product);
+  const made = L2_PRODUCTS.find((x) => x.id === product);
+  if (made?.volume) return volumeField(key, summary, made);
   const tilt = tiltIndex(summary, product);
   if (tilt < 0) return null;
   const opts = computeOpts();
@@ -212,12 +213,12 @@ async function level2Field(key, product) {
 }
 
 /** A product made from every tilt and the model's heights of a temperature. */
-async function volumeField(key, summary, product) {
+async function volumeField(key, summary, { id: product, temp }) {
   const live = isRapidKey(key);
   const { site, time } = summary;
   const reading = model.peek(site.lat, site.lon, time).loading;
   if (reading) status('Reading model temperatures…');
-  const iso = await heightGrid(site, time, model, fetchProfile);
+  const iso = await heightGrid(site, time, model, fetchProfile, temp);
   if (reading) status('');
   const sig = live ? summary.tilts.map((t) => t.sig).join() : '';
   const id = `${key}|${sig}|${product}|${iso.source}|${iso.valid}`;
@@ -264,6 +265,9 @@ function l3Code(p) {
 }
 
 const productList = () => (state.source === 'l2' ? L2_PRODUCTS : L3_PRODUCTS);
+const degrees = (t) => `${t < 0 ? '−' : ''}${Math.abs(t)} °C`;
+/** Why a temperature surface has nothing on it. */
+const bare = ({ temp, h }) => (h.some(Number.isFinite) ? `No echo at ${degrees(temp)}` : `Colder than ${degrees(temp)} all the way down`);
 /** The name on the product buttons and labels. */
 const short = (id) => L2_PRODUCTS.find((p) => p.id === id)?.label ?? id;
 /** Keep a panel's product valid when switching between Level 2 and Level 3. */
@@ -342,7 +346,7 @@ async function show() {
       if (token !== showToken) return;
       panel.field = f;
       panel.note = !f ? `${short(panel.product)}: not available` : panel.product === 'TDS' && !f.gates ? 'No debris signature found'
-        : f.iso && !f.gates ? 'No echo at −20 °C' : '';
+        : f.iso && !f.gates ? bare(f.iso) : '';
     } catch (e) {
       if (token !== showToken) return;
       panel.field = null; panel.note = `${short(panel.product)}: ${e.message}`;

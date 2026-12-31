@@ -21,7 +21,9 @@ export const L2_PRODUCTS = [
   { id: 'DIV', name: 'Radial divergence', table: 'DIV', needs: 'VEL' },
   { id: 'TDS', name: 'Tornado debris signature', table: 'TDS', needs: 'VEL' },
   // made from the whole volume, so it has no tilts
-  { id: 'Z20C', label: 'Z −20°C', name: 'Reflectivity at −20 °C', table: 'REF', needs: 'REF', volume: true },
+  { id: 'Z0C', label: 'Z 0°C', name: 'Reflectivity at 0 °C', table: 'REF', needs: 'REF', volume: true, temp: 0 },
+  { id: 'Z10C', label: 'Z −10°C', name: 'Reflectivity at −10 °C', table: 'REF', needs: 'REF', volume: true, temp: -10 },
+  { id: 'Z20C', label: 'Z −20°C', name: 'Reflectivity at −20 °C', table: 'REF', needs: 'REF', volume: true, temp: -20 },
 ];
 
 // Level III: AWIPS mnemonic suffix per tilt. Tilt prefixes N0, NA, N1, NB, N2, N3.

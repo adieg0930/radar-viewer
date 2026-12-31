@@ -1,11 +1,10 @@
-// Reflectivity on a temperature surface (-20 °C), from every Level II tilt.
+// Reflectivity on a temperature surface (0, -10 or -20 °C), from every Level II tilt.
 // The model gives the height of the surface round the radar; each point then
 // takes its value from the two beams that pass just below and above it.
 import { sweepField, azimuthLookup, beamHeight, isValid, MISSING } from './field.js';
 import { destination, slantRange, groundRange0 } from '../render/geo.js';
 import { levelOf } from '../env/profile.js';
 
-export const ISO_TEMP = -20; // °C
 const NRAYS = 720, GATE = 250, FIRST = 2000, MAX_RANGE = 300000;
 const HALF_BEAM = 0.0083; // radians: how far past the outermost beam still counts
 // spacing of the model heights; past REACH the last value is carried outward
@@ -16,7 +15,7 @@ const NAZ = 36, NR = 10, DR = 25000, REACH = (NR - 1) * DR;
  * {naz, nr, dr, h, source, valid}. `model` is an Hrrr; where it has nothing at
  * all, `single(lat, lon, time)` gives one profile to use everywhere.
  */
-export async function heightGrid(site, time, model, single, temp = ISO_TEMP) {
+export async function heightGrid(site, time, model, single, temp) {
   await model.preload(site.lat, site.lon, time, REACH / 1000).catch(() => {});
   const h = new Float32Array(NAZ * NR).fill(NaN);
   const above = (profile) => {
@@ -50,8 +49,14 @@ export async function heightGrid(site, time, model, single, temp = ISO_TEMP) {
 export function surfaceHeight({ naz, nr, dr, h }, az, ground) {
   const a = (((az % 360) + 360) % 360) / (360 / naz), r = Math.min(nr - 1, ground / dr);
   const a0 = Math.floor(a), r0 = Math.min(nr - 2, Math.floor(r)), fa = a - a0, fr = r - r0;
-  const at = (i, j) => h[(i % naz) * nr + j];
-  return (at(a0, r0) * (1 - fr) + at(a0, r0 + 1) * fr) * (1 - fa) + (at(a0 + 1, r0) * (1 - fr) + at(a0 + 1, r0 + 1) * fr) * fa;
+  // where the air is colder all the way down there is no height: average the
+  // corners that have one, as long as the point is mostly among them
+  let sum = 0, weight = 0;
+  for (const [i, j, w] of [[a0, r0, (1 - fa) * (1 - fr)], [a0, r0 + 1, (1 - fa) * fr], [a0 + 1, r0, fa * (1 - fr)], [a0 + 1, r0 + 1, fa * fr]]) {
+    const v = h[(i % naz) * nr + j];
+    if (Number.isFinite(v)) { sum += v * w; weight += w; }
+  }
+  return weight >= 0.5 ? sum / weight : NaN;
 }
 
 /**

@@ -1,9 +1,9 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>-20 °C height check</title>
+<title>Temperature height check</title>
 <pre id="out">working…</pre>
 <script type="module">
-  // Real HRRR heights of the -20 °C surface round a few radars.
+  // Real HRRR heights of the 0, -10 and -20 °C surfaces round a few radars.
   import { Hrrr } from '../js/env/hrrr.js';
   import { heightGrid } from '../js/products/isotherm.js';
   import { fetchProfile } from '../js/env/profile.js';
@@ -12,9 +12,11 @@
   for (const [id, lat, lon, alt] of SITES) {
     const t = Date.now();
     try {
-      const g = await heightGrid({ lat, lon, alt }, Date.now(), model, fetchProfile);
-      const h = g.h.filter(Number.isFinite), kft = (v) => ((v * 3.28084) / 1000).toFixed(1);
-      lines.push(`${id}  ${g.source} ${new Date(g.valid).toISOString().slice(11, 16)}Z  -20C at ${kft(Math.min(...h))} to ${kft(Math.max(...h))} kft ARL  (${h.length}/${g.h.length} points, ${((Date.now() - t) / 1000).toFixed(1)} s)`);
+      for (const temp of [0, -10, -20]) {
+        const g = await heightGrid({ lat, lon, alt }, Date.now(), model, fetchProfile, temp);
+        const h = g.h.filter(Number.isFinite), kft = (v) => ((v * 3.28084) / 1000).toFixed(1);
+        lines.push(`${id} ${temp}C  ${g.source} ${new Date(g.valid).toISOString().slice(11, 16)}Z  ${h.length ? `${kft(Math.min(...h))} to ${kft(Math.max(...h))} kft ARL` : 'none'}  (${h.length}/${g.h.length} points, ${((Date.now() - t) / 1000).toFixed(1)} s)`);
+      }
     } catch (e) { lines.push(`${id}  ${e.message}`); }
     out.textContent = lines.join('\n');
   }

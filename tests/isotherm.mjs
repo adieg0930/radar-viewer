@@ -11,11 +11,25 @@ import { cutsFor, computeL2 } from '../js/products/registry.js';
 const site = { lat: 37.07, lon: -88.77, alt: 150 };
 // a profile cooling 6.5 °C/km from 15 °C at sea level: -20 °C at 5385 m
 const profile = { valid: 1000, levels: [0, 3000, 6000, 9000].map((z) => ({ z, p: 500, t: 15 - 0.0065 * z, td: -40 })) };
-const grid = await heightGrid(site, 0, { preload: async () => {}, at: async () => ({ profile }) }, null);
+const same = { preload: async () => {}, at: async () => ({ profile }) };
+const grid = await heightGrid(site, 0, same, null, -20);
+// the warmer surfaces sit lower: 0 °C at 2308 m, -10 °C at 3846 m above sea level
+for (const [temp, msl] of [[0, 15 / 0.0065], [-10, 25 / 0.0065]]) {
+  const g = await heightGrid(site, 0, same, null, temp);
+  assert.ok(g.temp === temp && Math.abs(g.h[0] - (msl - site.alt)) < 0.5);
+}
+// freezing all the way down: no surface; next to it, the neighbours that have one count
+const cold = { levels: profile.levels.map((l) => ({ ...l, t: l.t - 30 })), valid: 0 };
+const none = await heightGrid(site, 0, { preload: async () => {}, at: async () => ({ profile: cold }) }, null, 0);
+assert.ok(Number.isNaN(surfaceHeight(none, 90, 50000)));
+const edge = { naz: 4, nr: 2, dr: 1000, h: new Float32Array(8).fill(NaN) };
+edge.h.fill(800, 0, 4);
+assert.equal(surfaceHeight(edge, 40, 500), 800);
+assert.ok(Number.isNaN(surfaceHeight(edge, 200, 500)));
 assert.equal(grid.source, 'HRRR');
 assert.ok(grid.h.every((v) => Math.abs(v - (35 / 0.0065 - site.alt)) < 0.5));
 assert.ok(Math.abs(surfaceHeight(grid, 359.9, 400000) - grid.h[0]) < 0.5);
-const fallback = await heightGrid(site, 0, { preload: async () => {}, at: async () => ({ none: true }) }, async () => profile);
+const fallback = await heightGrid(site, 0, { preload: async () => {}, at: async () => ({ none: true }) }, async () => profile, -20);
 assert.equal(fallback.source, 'Open-Meteo');
 assert.equal(fallback.h[5], grid.h[5]);
 

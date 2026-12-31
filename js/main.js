@@ -453,16 +453,13 @@ function environmentLines(field, s, lat, lon) {
     lines.push([`50 dBZ top ${col.atLeast ? '≥' : ''}${kft(col.top + agl)} ${ref}`, '#ffd54f']);
   }
 
-  // the hail check only means something where there is a 50 dBZ echo to compare
-  if (profile && topFt !== null) {
-    const z0 = levelOf(profile, 0), zm20 = levelOf(profile, -20), wbz = levelOf(profile, 0, true);
-    const ground = (z) => (z === null ? '—' : ((z - profile.elev) * 3.28084 / 1000).toFixed(1));
-    lines.push([`0°C ${ground(z0)}  WBZ ${ground(wbz)}  -20°C ${ground(zm20)} kft`, '#ccc']);
+  if (profile) {
+    const z0 = levelOf(profile, 0);
     const need = z0 === null ? null : donavon((z0 - profile.elev) * 3.28084);
     if (need === null) lines.push(['1" hail height: melting level off table', '#aaa']);
     else {
-      const met = topFt >= need;
-      const diff = `  (${met ? '+' : ''}${((topFt - need) / 1000).toFixed(1)})`;
+      const met = topFt !== null && topFt >= need;
+      const diff = topFt === null ? '' : `  (${met ? '+' : ''}${((topFt - need) / 1000).toFixed(1)})`;
       lines.push([`1" hail needs 50 dBZ to ${(need / 1000).toFixed(1)} kft${diff}`, met ? '#ff6b6b' : '#ccc']);
     }
     lines.push([`model valid ${new Date(profile.valid).toISOString().slice(11, 16)}Z`, '#888']);

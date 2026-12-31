@@ -628,7 +628,7 @@ function render() {
     drawMetars(rect, i);
     if (o.rings) drawRings(rect, panel);
     if (o.sites) drawSites(rect);
-    drawCouplet(rect);
+    drawCouplet(rect, i);
     drawLegend(rect, panel, colors);
     drawCursor(rect, panel, colors, i);
     ctx.restore();
@@ -803,7 +803,7 @@ function drawCursor(rect, panel, colors, index) {
 }
 
 // ---------------------------------------------------------------- couplet readout
-// Right click (long press on touch) sets point A, then point B; a third starts over.
+// SRV only. Right click (long press on touch) sets point A, then point B; a third starts over.
 const couplet = { a: null, b: null, panel: 0 };
 let coupletHtml = '';
 
@@ -812,9 +812,13 @@ function clearCouplet() {
   draw();
 }
 
+const isSrv = (i) => state.panels[i]?.field?.table === 'SRV'; // Level III SRM uses this table too
+/** The points stay set while another product is up, but only show on SRV. */
+const coupletShown = () => !!couplet.a && couplet.panel < state.nPanels && isSrv(couplet.panel);
+
 function placeCouplet(x, y) {
   const i = rectAt(x, y);
-  if (i < 0) return;
+  if (!isSrv(i)) return;
   const { lat, lon } = unproject(panelRects()[i], x, y);
   if (!couplet.a || couplet.b || couplet.panel !== i) Object.assign(couplet, { a: { lat, lon }, b: null, panel: i });
   else couplet.b = { lat, lon };
@@ -825,7 +829,7 @@ function placeCouplet(x, y) {
 /** Which marker (if any) is under the pointer, so it can be dragged. */
 function markerAt(x, y, reach) {
   const i = rectAt(x, y);
-  if (i < 0) return null;
+  if (!coupletShown() || !isSrv(i)) return null;
   const rect = panelRects()[i];
   let hit = null, best = reach;
   for (const name of ['a', 'b']) {
@@ -837,7 +841,8 @@ function markerAt(x, y, reach) {
   return hit;
 }
 
-function drawCouplet(rect) {
+function drawCouplet(rect, i) {
+  if (!coupletShown() || !isSrv(i)) return;
   ctx.font = 'bold 13px ui-monospace, monospace';
   for (const [name, color] of [['a', '#35d0e8'], ['b', '#ff8a3d']]) {
     if (!couplet[name]) continue;
@@ -872,10 +877,9 @@ function coupletBody(field) {
 /** Keep the readout box in step with the frame and view on screen. */
 function syncCouplet() {
   const box = $('couplet');
-  const field = state.panels[couplet.panel]?.field;
-  const show = !!couplet.a && couplet.panel < state.nPanels && !!field && ['VEL', 'SRV'].includes(field.table);
-  box.hidden = !show;
-  if (!show) return;
+  box.hidden = !coupletShown();
+  if (box.hidden) return;
+  const field = state.panels[couplet.panel].field;
   const html = coupletBody(field);
   if (html !== coupletHtml) $('coupletBody').innerHTML = coupletHtml = html;
   // beside the points when there is room, otherwise on the far half of the map
@@ -1210,7 +1214,7 @@ function wirePointer() {
     dragging = pointers.size === 1 ? markerAt(...at, e.pointerType === 'touch' ? 24 : 10) : null;
     if (e.pointerType === 'touch' && pointers.size === 1) {
       pressTimer = setTimeout(() => {
-        if (moved > 8 || pointers.size !== 1) return;
+        if (moved > 8 || pointers.size !== 1 || !isSrv(rectAt(...at))) return;
         dragging = null;
         moved = 99; // so lifting the finger is not also a tap
         placeCouplet(...at);

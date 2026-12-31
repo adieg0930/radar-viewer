@@ -26,7 +26,7 @@ run it with `serve.py`, which relays the requests.
 | Past events | enter a UTC time |
 | Rapid scan | **Rapid** (on by default): each tilt appears as the radar sends it |
 | Sample | move the cursor (tap on a phone): value, range, beam height, model and hail lines |
-| Couplet | right-click (long-press) A, then B, on V or SRV |
+| Couplet | right-click (long-press) A, then B, on SRV |
 | Lightning | **⚡ Lightning**, check layers; tap a name at the bottom right to hide or show |
 | Your own files | **Open file** or drag a Level II / III file onto the map |
 
@@ -84,7 +84,7 @@ The service limits how often it can be asked, so requests are spaced out; if it 
 
 ## Couplet readout
 
-On V or SRV (SRM in Level III), right-click (long-press on a phone) to set point A, then again for
+On SRV (SRM in Level III) only, right-click (long-press on a phone) to set point A, then again for
 point B. Drag either marker to fine tune it; a third right-click starts over and Esc clears.
 
 * **ΔV** is the difference between the two gates, **Vrot** is ΔV / 2, **shear** is ΔV / separation.

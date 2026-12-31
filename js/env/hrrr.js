@@ -49,6 +49,7 @@ export class Hrrr {
     this.tiles = new Map(); // "hour:cj.ci" -> {tile, promise, failed}
     this.hours = new Map(); // hour -> analysis hour found for it
     this.unready = new Map(); // analysis hour -> when a file of it was last missing
+    this.winds = new Map(); // url -> values
   }
 
   /** Hours of a day that have an analysis in one of the two file sets. */
@@ -186,6 +187,42 @@ export class Hrrr {
     }
     const good = levels.filter((l) => Number.isFinite(l.z + l.p + l.t + l.td)).sort((a, b) => a.z - b.z);
     return good.length < 3 ? null : { elev, valid, levels: good, source: 'HRRR' };
+  }
+
+  /**
+   * Mean wind speed (m/s) from the ground to 5000 ft above it at a place:
+   * {speed, valid}, or null where HRRR cannot help.
+   */
+  async lowWind(lat, lon, time) {
+    const { profile } = await this.at(lat, lon, time);
+    if (!profile) return null;
+    const { hour } = this.find(time);
+    const at = gridPoint(lat, lon);
+    const chunk = `${Math.floor(at.row / CHUNK)}.${Math.floor(at.col / CHUNK)}`;
+    const i = (at.row % CHUNK) * CHUNK + (at.col % CHUNK);
+    const speed = async (set, level) => {
+      const [u, v] = await Promise.all(['UGRD', 'VGRD'].map((name) => this.wind(this.path(hour, set, level, name, chunk))));
+      return Math.hypot(u[i], v[i]);
+    };
+    const levels = profile.levels.filter((l) => LEVELS.includes(l.p) && l.z <= profile.elev + 1524);
+    const speeds = await Promise.all([speed('sfc', '10m_above_ground'), ...levels.map((l) => speed('prs', `${l.p}mb`))]);
+    const good = speeds.filter((s) => s < 200);
+    return good.length ? { speed: good.reduce((a, b) => a + b, 0) / good.length, valid: hour * HOUR } : null;
+  }
+
+  /** One wind file, kept once read. */
+  wind(url) {
+    let p = this.winds.get(url);
+    if (!p) {
+      p = this.get(url).then((bytes) => {
+        if (!bytes) throw new Error('not there yet');
+        return values(bytes);
+      });
+      this.winds.set(url, p);
+      p.catch(() => this.winds.delete(url));
+      if (this.winds.size > 60) this.winds.delete(this.winds.keys().next().value);
+    }
+    return p;
   }
 
   /** Read the squares within `km` of a place in the background. */

@@ -33,6 +33,8 @@ const get = async (url) => {
   if (url.includes('list-type')) return new TextEncoder().encode([12, 13, 14].map((h) => `<Prefix>x/20261231_${h}z_anl.zarr/</Prefix>`).join(''));
   if (missing && url.includes(missing)) return null;
   const [level, name] = url.split('.zarr/')[1].split('/');
+  if (name === 'UGRD') return raw(level === '10m_above_ground' ? 3 : 6); // wind: 5 m/s at 10 m, 10 aloft
+  if (name === 'VGRD') return raw(level === '10m_above_ground' ? 4 : 8);
   if (level === 'surface') return raw(name === 'HGT' ? 300 : 98000);
   if (level === '2m_above_ground') return raw(name === 'TMP' ? 283.15 : 278.15);
   const p = +level.replace('mb', '');
@@ -85,4 +87,14 @@ for (let i = 0; i < 4; i++) await none.preload(37.06, -88.77, now);
 none.peek(37.06, -88.77, now);
 await none.find(now).promise;
 assert.deepEqual(none.peek(37.06, -88.77, now), { none: true });
+// low-level wind: 10 m and the pressure levels within 5000 ft of the ground
+{
+  missing = '';
+  const windy = new Hrrr({ get, now: () => now });
+  const wind = await windy.lowWind(37.06, -88.77, now);
+  const used = asked.filter((u) => u.includes('/UGRD/')).map((u) => u.split('.zarr/')[1].split('/')[0]);
+  assert.ok(used.includes('10m_above_ground') && used.includes('850mb') && !used.includes('700mb'), used.join());
+  assert.equal(wind.speed, (5 + (used.length - 1) * 10) / used.length);
+  assert.equal(wind.valid, Date.UTC(2026, 11, 31, 14));
+}
 console.log('hrrr: ok');

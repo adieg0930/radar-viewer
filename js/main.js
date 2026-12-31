@@ -3,8 +3,8 @@ import { mercX, mercY, invX, invY, inverse, destination, slantRange } from './re
 import { splitRecords } from './decode/level2.js';
 import { rpcWorker } from './data/rpc.js';
 import { listL2, listL3, latest, fetchObject, keyTime } from './data/s3.js';
-import { StormMonitor, pulses, SCANS } from './storms/monitor.js';
-import { drawInflow, drawPulse } from './storms/draw.js';
+import { StormMonitor, pulses, collapses, SCANS } from './storms/monitor.js';
+import { drawInflow, drawPulse, drawCollapse } from './storms/draw.js';
 import { RapidScan } from './data/rapid.js';
 import { zFields, zMoment } from './data/ztime.js';
 import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
@@ -53,6 +53,7 @@ const state = {
   ltg: store.get('ltg', []), // loaded lightning layers: [{id, visible}]
   inflow: store.get('inflow', false), // storm overlays
   pulse: store.get('pulse', false),
+  collapse: store.get('collapse', false),
   glmMinutes: store.get('glmMinutes', 5),
   metar: store.get('metar', false),
   alerts: { on: true, off: [], ...store.get('alerts', {}) }, // warnings layer: on/off and hidden groups
@@ -201,6 +202,7 @@ async function level2Field(key, product) {
   const summary = live ? rapid.summary : summaries.get(key) || await loadVolume(key);
   if (!summary) return null;
   const made = L2_PRODUCTS.find((x) => x.id === product);
+  if (made?.wind) return gustVolumeField(key, summary, made);
   if (made?.volume) return volumeField(key, summary, made);
   const tilt = tiltIndex(summary, product);
   if (tilt < 0) return null;
@@ -236,6 +238,28 @@ async function volumeField(key, summary, { id: product, temp }) {
   if (f) return f;
   return once(id, async () => {
     const ask = () => engine({ type: 'compute', args: { key, tilt: 0, product, opts: { iso } } });
+    let r = await ask();
+    if (r.evicted && !live) { await loadVolume(key); r = await ask(); }
+    if (r.field) {
+      r.field.site = summary.icao || state.site;
+      fields.set(id, r.field);
+      if (live) keepNewest(product, id);
+    }
+    return r.field;
+  });
+}
+
+/** The gust estimate: the whole volume plus the model's low-level wind at the radar. */
+async function gustVolumeField(key, summary, { id: product }) {
+  const live = isRapidKey(key);
+  const { site, time } = summary;
+  const wind = await model.lowWind(site.lat, site.lon, time).catch(() => null);
+  const sig = live ? summary.tilts.map((t) => t.sig).join() : '';
+  const id = `${key}|${sig}|${product}|${wind?.valid}`;
+  const f = fields.get(id);
+  if (f) return f;
+  return once(id, async () => {
+    const ask = () => engine({ type: 'compute', args: { key, tilt: 0, product, opts: { wind } } });
     let r = await ask();
     if (r.evicted && !live) { await loadVolume(key); r = await ask(); }
     if (r.field) {
@@ -356,6 +380,7 @@ async function show() {
       if (token !== showToken) return;
       panel.field = f;
       panel.note = !f ? `${short(panel.product)}: not available` : panel.product === 'TDS' && !f.gates ? 'No debris signature found'
+        : panel.product === 'GUST' && !f.gates ? 'No gust potential of 25 kt or more'
         : f.iso && !f.gates ? (f.kind === 'ZDRC' && f.iso.h.some(Number.isFinite) ? 'No ZDR columns' : bare(f.iso)) : '';
     } catch (e) {
       if (token !== showToken) return;
@@ -576,11 +601,11 @@ const storms = new StormMonitor({
 let stormTimer;
 function queueStorms(delay = 600) {
   clearTimeout(stormTimer);
-  if (!(state.inflow || state.pulse) || state.playing || state.localFile) return;
+  if (!(state.inflow || state.pulse || state.collapse) || state.playing || state.localFile) return;
   stormTimer = setTimeout(() => {
     const newest = state.live && state.frame >= state.frames.length - 1;
     const time = newest ? Date.now() : state.frames[state.frame]?.time ?? endTime();
-    storms.update(state.site, time, state.pulse ? SCANS : 1);
+    storms.update(state.site, time, state.pulse || state.collapse ? SCANS : 1);
     syncLegend(); draw();
   }, delay);
 }
@@ -594,12 +619,13 @@ function setStorms(which, on) {
   state[which] = on;
   store.set(which, on);
   syncStormButtons();
-  if (which === 'pulse') storms.request = '';
+  if (which !== 'inflow') storms.request = '';
   syncLegend(); draw(); queueStorms(0);
 }
 function syncStormButtons() {
   $('btnInflow').classList.toggle('on', state.inflow);
   $('btnPulse').classList.toggle('on', state.pulse);
+  $('btnCollapse').classList.toggle('on', state.collapse);
 }
 function stormChips() {
   const last = stormScans().at(-1);
@@ -622,6 +648,10 @@ function stormChips() {
     const n = stormScans().length;
     chips.push(chip('pulse', `Updraft · ${last ? `${at} · ${n} scan${n === 1 ? '' : 's'}` : ''}${trouble ? `${last ? ' · ' : ''}${trouble}` : ''}`));
   }
+  if (state.collapse) {
+    const n = last ? collapses(stormScans()).filter((c) => c.falling).length : 0;
+    chips.push(chip('collapse', `Collapse · ${last ? `${at} · ${n ? `${n} core${n === 1 ? '' : 's'} falling` : 'no falling cores'}` : ''}${trouble ? `${last ? ' · ' : ''}${trouble}` : ''}`));
+  }
   return chips;
 }
 function drawStorms(rect) {
@@ -629,6 +659,7 @@ function drawStorms(rect) {
   if (!scans.length) return;
   const at = (lon, lat) => project(rect, lon, lat);
   const taken = []; // the two overlays keep their labels off each other
+  if (state.collapse) drawCollapse(ctx, rect, collapses(scans), at, taken);
   if (state.inflow) drawInflow(ctx, rect, scans.at(-1).storms, at, taken);
   if (state.pulse) drawPulse(ctx, rect, pulses(scans), at, taken);
 }
@@ -1025,7 +1056,7 @@ function drawRings(rect, panel) {
   for (let az = 0; az < 360; az += 30) path([[c.lat, c.lon], destination(c.lat, c.lon, az, 120 * 1852)]);
 }
 
-const UNIT = { REF: 'dBZ', VEL: 'kt', SRV: 'kt', SW: 'kt', ZDR: 'dB', RHO: '', PHI: '°', KDP: '°/km', ROT: '×10⁻³/s', NROT: '', DIV: '×10⁻³/s', TDS: 'CC', ZDRC: 'kft', HC: '', EET: 'kft', VIL: 'kg/m²', PRECIP: 'in' };
+const UNIT = { REF: 'dBZ', VEL: 'kt', SRV: 'kt', SW: 'kt', ZDR: 'dB', RHO: '', PHI: '°', KDP: '°/km', ROT: '×10⁻³/s', NROT: '', DIV: '×10⁻³/s', TDS: 'CC', ZDRC: 'kft', GUST: 'kt', HC: '', EET: 'kft', VIL: 'kg/m²', PRECIP: 'in' };
 const unitLabel = (c) => (['RHO', 'TDS', 'HC'].includes(c.kind) ? '' : c.table.units || UNIT[c.kind] || '');
 
 function drawLegend(rect, panel, colors) {
@@ -1076,7 +1107,9 @@ function drawLegend(rect, panel, colors) {
     const sm = f.motion ? ` (storm ${state.opts.stormDir}° ${state.opts.stormSpeed} kt)` : f.storm ? ` (storm ${f.storm.dirFrom.toFixed(0)}° ${f.storm.speedKt.toFixed(0)} kt)` : '';
     const frames = state.frames.length > 1 && !state.localFile ? `  [${state.frame + 1}/${state.frames.length}]` : '';
     const fast = isRapidKey(state.frames[state.frame]?.key) && !state.localFile ? '  · rapid' : '';
-    const from = f.iso ? ` (${f.iso.source} ${new Date(f.iso.valid).toISOString().slice(11, 16)}Z)` : '';
+    const from = f.iso ? ` (${f.iso.source} ${new Date(f.iso.valid).toISOString().slice(11, 16)}Z)`
+      : f.kind !== 'GUST' ? ''
+        : f.wind ? ` (+${Math.round((f.wind.speed / 3) * 1.943844)} kt for HRRR wind)` : ' (no model wind added)';
     text(`${name}${from}${sm}${fast}${age > 15 ? `  ⚠ ${age} min old` : ''}${frames}`, x, y - 15, age > 15 ? '#ffb74d' : '#ccc', 'right');
   }
   if (panel.note) text(panel.note, rect.x + rect.w / 2, rect.y + 46, '#ffd54f', 'center');
@@ -1095,7 +1128,8 @@ function sample(field, lat, lon) {
   const value = g >= 0 && g < field.ngates && ray >= 0 ? field.data[ray * field.ngates + g] : null;
   // on a temperature surface the height is the surface's, not a beam's
   const level = field.iso ? surfaceHeight(field.iso, az, s) : NaN;
-  return { value, az, ground: s, height: Number.isFinite(level) ? level : beamHeight(r, field.elev) };
+  // a column product is read at the ground
+  return { value, az, ground: s, height: field.surface ? 0 : Number.isFinite(level) ? level : beamHeight(r, field.elev) };
 }
 
 function drawCursor(rect, panel, colors, index) {
@@ -1532,6 +1566,7 @@ function wireUi() {
   $('btnScan').onclick = () => { setScan(!scan.isOpen()); $('btnScan').blur(); };
   $('btnInflow').onclick = () => { setStorms('inflow', !state.inflow); $('btnInflow').blur(); };
   $('btnPulse').onclick = () => { setStorms('pulse', !state.pulse); $('btnPulse').blur(); };
+  $('btnCollapse').onclick = () => { setStorms('collapse', !state.collapse); $('btnCollapse').blur(); };
   syncStormButtons();
   $('btnMetar').classList.toggle('on', state.metar);
   $('btnMetar').onclick = () => setMetar(!state.metar);

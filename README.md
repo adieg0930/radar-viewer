@@ -164,6 +164,14 @@ Where the values come from:
 
 `tests/live_scan.html?site=KPAH` shows the tables alone, without the map.
 
+## Gust estimate (experimental)
+
+The **Gust** product is Stewart's (1991) downdraft estimate, `w² = 20.63 × VIL − 3.125×10⁻⁶ × ET²` (m/s; VIL in kg/m², echo top ET in m),
+worked out from every Level II tilt on a 1° × 1 km grid, plus a third of the model's mean wind in the lowest 5000 ft at the radar (HRRR). It is
+shown in knots from 25 kt up. It estimates what a storm could produce; it does not measure wind. It was built for single "pulse" storms,
+not squall lines or supercells. Where echo reaches the highest beam (near the radar) the top is unknown and nothing is drawn. On one test
+volume its VIL ran about 12% under the radar's own VIL in strong cores.
+
 ## Storm overlays (experimental)
 
 Two buttons add storm-by-storm analysis. Storm positions, IDs and motion come from the radar's own storm table (NCR); everything else
@@ -180,6 +188,15 @@ radar; a dashed arrow marks a storm with no detected rotation, and "?" one whose
 **Updraft** tags each storm with the depth of its ZDR column (ZDR of 1 dB or more reaching above the 0 °C level, from the model) and the
 change since the scan before, with bars for the last four scans. A growing column is a sign of a strengthening updraft. It is a weak
 predictor of tornadoes. "≥" means the column was still there on the highest beam. The **ZDR col** product maps the same depth.
+
+**Collapse** marks storms with a triangle for any of three downburst signs within 8 km:
+
+- **core ▼**: the top of 50 dBZ has dropped 5 kft or more, and VIL 10 kg/m² or more, from the higher of the last two scans.
+- **out**: wind spreading apart along the beam near the ground, 39 kt or more over 4 km (only within about 100 km, where the beam is low).
+- **MARC**: converging wind along the beam 3 to 7 km up, 49 kt or more.
+
+Those thresholds are this viewer's choices (MARC of about 50 kt is a common forecasting guide). Volume scans are 4 to 6 minutes apart, so a
+quick collapse can be missed, and velocity across the beam is not seen at all.
 
 The first use reads up to four volumes (tens of MB), then one for each new scan.
 

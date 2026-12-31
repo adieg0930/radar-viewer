@@ -135,6 +135,17 @@ Color: 0.2 255 255 255
 Color: 0.5 255 0 255
 Color: 0.7 200 0 120
 Color: 0.82 140 0 70`,
+  GUST: `Units: kt
+Step: 10
+SolidColor: 25 110 110 110
+SolidColor: 30 70 130 180
+SolidColor: 35 0 200 0
+SolidColor: 40 250 230 0
+SolidColor: 50 255 140 0
+SolidColor: 58 230 0 0
+SolidColor: 65 255 0 255
+SolidColor: 75 255 255 255
+`,
   ZDRC: `Units: kft
 Step: 2
 SolidColor: 1 70 130 180

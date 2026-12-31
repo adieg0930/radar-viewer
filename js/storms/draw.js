@@ -111,3 +111,35 @@ export function drawPulse(ctx, rect, list, project, taken = []) {
   }
   ctx.restore();
 }
+
+/** A triangle and tag on each storm with a falling core or a downburst wind signature. */
+export function drawCollapse(ctx, rect, list, project, taken = []) {
+  ctx.save();
+  ctx.font = 'bold 12px ui-monospace, monospace';
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const rank = (c) => (c.falling ? 1000 : 0) + (c.outflow ?? 0) + (c.marc ?? 0);
+  const shown = [...list].sort((a, b) => rank(b) - rank(a))
+    .map((c) => [c, ...project(c.lon, c.lat)]).filter(([, x, y]) => inside(rect, [x, y]));
+  // every triangle first, so no tag is laid under one
+  for (const [c, x, y] of shown) {
+    const color = collapseColor(c);
+    ctx.beginPath(); ctx.moveTo(x - 8, y - 6); ctx.lineTo(x + 8, y - 6); ctx.lineTo(x, y + 8); ctx.closePath();
+    ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#000'; ctx.stroke();
+    taken.push([x - 8, y - 6, 16, 14]);
+  }
+  for (const [c, x, y] of shown) {
+    const color = collapseColor(c);
+    const parts = [c.ident];
+    if (c.falling) parts.push(`core ▼${Math.round(c.drop * 0.00328084)}k`);
+    if (c.outflow) parts.push(`out ${Math.round(c.outflow * 1.943844)}kt`);
+    if (c.marc) parts.push(`MARC ${Math.round(c.marc * 1.943844)}kt`);
+    const text = parts.join(' ');
+    const box = place(taken, x, y, ctx.measureText(text).width + 8, 16);
+    if (!box) continue;
+    ctx.fillStyle = '#000b'; ctx.fillRect(...box);
+    ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.strokeRect(...box);
+    ctx.fillStyle = color; ctx.fillText(text, box[0] + 4, box[1] + 8.5);
+  }
+  ctx.restore();
+}
+export const collapseColor = (c) => (c.falling && c.outflow ? '#ff5252' : c.falling ? '#ff9800' : c.outflow ? '#4dd0e1' : '#ffd54f');

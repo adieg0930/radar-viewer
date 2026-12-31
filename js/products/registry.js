@@ -6,6 +6,8 @@ import { inverse, slantRange } from '../render/geo.js';
 import { dealias } from './dealias.js';
 import { srv, llsd, kdp, tds } from './derived.js';
 import { onSurface } from './isotherm.js';
+import { gustField, columns } from './column.js';
+import { cores } from '../storms/collapse.js';
 import { inflow, zdrColumns, stormDepths } from '../storms/analysis.js';
 
 export const L2_PRODUCTS = [
@@ -25,6 +27,7 @@ export const L2_PRODUCTS = [
   { id: 'Z0C', label: 'Z 0°C', name: 'Reflectivity at 0 °C', table: 'REF', needs: 'REF', volume: true, temp: 0 },
   { id: 'Z10C', label: 'Z −10°C', name: 'Reflectivity at −10 °C', table: 'REF', needs: 'REF', volume: true, temp: -10 },
   { id: 'Z20C', label: 'Z −20°C', name: 'Reflectivity at −20 °C', table: 'REF', needs: 'REF', volume: true, temp: -20 },
+  { id: 'GUST', label: 'Gust', name: 'Downdraft gust estimate', table: 'GUST', needs: 'REF', volume: true, wind: true },
   { id: 'ZDRC', label: 'ZDR col', name: 'ZDR column depth above 0 °C', table: 'ZDRC', needs: 'ZDR', volume: true, temp: 0 },
 ];
 
@@ -55,13 +58,15 @@ const speedMs = (kt) => kt * 0.514444;
 /** The newest sweep able to make `product` on every tilt, lowest first. */
 export const sweepsFor = (vol, product) => vol.tilts.map((t) => cutsFor(t, product).at(-1)).filter(Boolean);
 
-/** For each storm: its inflow arrow and the depth of its ZDR column. */
+/** For each storm: its inflow arrow, ZDR column depth and core. */
 export function analyzeStorms(vol, storms, iso) {
   const dual = sweepsFor(vol, 'ZDR');
   const field = iso && dual.length ? zdrColumns(vol, dual, iso) : null;
   const arrows = dual.length ? inflow(vol, dual[0], storms) : storms.map(() => null);
   const depths = field ? stormDepths(vol, field, storms) : storms.map(() => ({ kft: null, why: 'no 0 °C level' }));
-  return { time: vol.time, storms: storms.map((s, i) => ({ ...s, inflow: arrows[i], column: depths[i] })) };
+  const velocity = vol.tilts.map((t) => cutsFor(t, 'V').at(-1)).filter((s) => s?.moments.includes('REF'));
+  const heavy = cores(vol, columns(vol, sweepsFor(vol, 'Z')), velocity, storms);
+  return { time: vol.time, storms: storms.map((s, i) => ({ ...s, inflow: arrows[i], column: depths[i], core: heavy[i] })) };
 }
 
 /** Return the sweeps at a tilt that can produce `product` (oldest first). */
@@ -91,7 +96,8 @@ export function computeL2(vol, tiltIndex, product, cutIndex = -1, opts = {}) {
   const p = L2_PRODUCTS.find((x) => x.id === product);
   if (p.volume) {
     const sweeps = sweepsFor(vol, product === 'ZDRC' ? 'ZDR' : 'Z');
-    const field = opts.iso && (product === 'ZDRC' ? zdrColumns : onSurface)(vol, sweeps, opts.iso);
+    const field = p.wind ? gustField(vol, sweeps, opts.wind)
+      : opts.iso && (product === 'ZDRC' ? zdrColumns : onSurface)(vol, sweeps, opts.iso);
     return field ? { ...field, product, table: p.table, cut: 0, ncuts: 0 } : null;
   }
   const tilt = vol.tilts[tiltIndex];

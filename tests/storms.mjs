@@ -1,7 +1,9 @@
 // node tests/storms.mjs
 import assert from 'node:assert/strict';
 import { separation, zdrColumns, stormDepths } from '../js/storms/analysis.js';
-import { fillMotion, pulses, StormMonitor } from '../js/storms/monitor.js';
+import { fillMotion, pulses, collapses, StormMonitor } from '../js/storms/monitor.js';
+import { columns, gustField, stewart } from '../js/products/column.js';
+import { radialDelta } from '../js/storms/collapse.js';
 import { place, inflowColor, pulseColor } from '../js/storms/draw.js';
 
 // Angle is measured clockwise from where the storm is heading (motion is "from").
@@ -77,4 +79,37 @@ assert.ok(field.gates > 0);
 const [deep, far] = stormDepths(vol, field, [{ lat: 35, lon: -96.67 }, { lat: 37, lon: -97 }]);
 assert.ok(deep.kft > 12 && deep.kft < 14, `depth ${deep.kft}`);
 assert.equal(far.why, 'too far');
+// Stewart's estimate: VIL 60 kg/m², top 12 km -> about 28 m/s; tall and thin -> none.
+assert.ok(Math.abs(stewart(60, 12000) - 28.07) < 0.05);
+assert.equal(stewart(5, 15000), 0);
+// VIL and tops of the made-up cell (45 dBZ on every tilt), and the gust field.
+const cols = columns(vol, sweeps);
+const at30 = 90 * cols.ngates + 29;
+assert.ok(cols.vil[at30] > 5 && cols.vil[at30] < 30, `vil ${cols.vil[at30]}`);
+assert.equal(cols.high[at30], 0); // never 50 dBZ
+assert.ok(cols.open[at30]); // still there on the highest beam
+assert.equal(gustField(vol, sweeps, null).gates, 0); // so no estimate
+
+// Wind along the beam: 15 m/s out in front of 15 m/s in is 30 m/s of convergence.
+const flow = {
+  nrays: 360, ngates: 240, firstGate: 2125, gateSize: 250, elev: 2,
+  az: Float32Array.from({ length: 360 }, (_, i) => i + 0.5),
+  data: Float32Array.from({ length: 360 * 240 }, (_, i) => (i % 240 < 114 ? 15 : -15)),
+};
+const echo = new Float32Array(360 * 240).fill(40);
+assert.equal(radialDelta(flow, echo, 30500, 90, 6000, 1), 30);
+assert.equal(radialDelta(flow, echo, 30500, 90, 6000, -1), 0);
+const lone = { ...flow, data: flow.data.map((v, i) => (Math.floor(i / 240) === 90 ? v : 0)) };
+assert.equal(radialDelta(lone, echo, 30500, 90, 6000, 1), 0); // one radial alone does not count
+
+// A core that drops in both height and VIL is flagged.
+const core = (top50, vil, extra = {}) => ({ ident: 'A0', lat: 35, lon: -97, column: { kft: null }, core: { top50, vil, open: false, marc: null, outflow: null, ...extra } });
+const step = (time, c) => ({ time, storms: [c] });
+let [c] = collapses([step(0, core(9000, 55)), step(300000, core(8800, 52)), step(600000, core(5000, 30, { outflow: 22 }))]);
+assert.ok(c.falling && c.drop === 4000 && c.vilDrop === 25 && c.outflow === 22);
+assert.deepEqual(collapses([step(0, core(9000, 55)), step(300000, core(8800, 52))]), []); // steady
+assert.deepEqual(collapses([step(0, core(9000, 55, { open: true })), step(300000, core(5000, 30))]), []); // top not seen before
+[c] = collapses([step(0, core(9000, 55, { marc: 30 }))]);
+assert.ok(!c.falling && c.marc === 30);
+
 console.log('storms: ok');

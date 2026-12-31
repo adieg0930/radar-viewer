@@ -8,7 +8,7 @@ export const HRRR_URL = 'https://hrrrzarr.s3.amazonaws.com';
 const LEVELS = [1000, 975, 950, 925, 900, 875, 850, 825, 800, 775, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300, 250, 200];
 const SURFACE = [['surface', 'HGT'], ['surface', 'PRES'], ['2m_above_ground', 'TMP'], ['2m_above_ground', 'DPT']];
 const HOUR = 3600000, CHUNK = 150, NX = 1799, NY = 1059, STEP = 3000;
-const OLDEST = 3; // hours an analysis may lag the time asked for
+const OLDEST = 4; // hours an analysis may lag the time asked for
 
 // Lambert conformal grid of the model (sphere, one standard parallel at 38.5 N)
 const RAD = Math.PI / 180, R = 6371229, LAT0 = 38.5 * RAD, LON0 = -97.5;
@@ -48,6 +48,7 @@ export class Hrrr {
     this.days = new Map(); // "sfc/20261231" -> {read, hours: Promise<Set>}
     this.tiles = new Map(); // "hour:cj.ci" -> {tile, promise, failed}
     this.hours = new Map(); // hour -> analysis hour found for it
+    this.unready = new Map(); // analysis hour -> when a file of it was last missing
   }
 
   /** Hours of a day that have an analysis in one of the two file sets. */
@@ -68,7 +69,7 @@ export class Hrrr {
   async analysis(time) {
     const want = Math.round(time / HOUR);
     for (let h = want; h >= want - OLDEST; h--) {
-      if (h * HOUR > this.now()) continue;
+      if (h * HOUR > this.now() || this.now() - this.unready.get(h) < 180000) continue;
       const d = new Date(h * HOUR).toISOString();
       const day = d.slice(0, 10).replaceAll('-', ''), hour = +d.slice(11, 13);
       const [a, b] = await Promise.all([this.listed('sfc', day), this.listed('prs', day)]);
@@ -113,7 +114,12 @@ export class Hrrr {
     if (s) { this.tiles.delete(id); this.tiles.set(id, s); } // last used goes to the back
     if (!s) {
       s = { tile: null, failed: 0 };
-      s.promise = this.read(hour, chunk).then((tile) => { s.tile = tile; }, () => { s.failed = this.now(); }).then(() => this.onLoad());
+      s.promise = this.read(hour, chunk).then((tile) => { s.tile = tile; }, (e) => {
+        s.failed = this.now();
+        // an analysis is listed as soon as its first file arrives, minutes
+        // before its last one: pass over it and take the one before
+        if (e.message === 'not there yet') { this.unready.set(hour, this.now()); this.hours.clear(); }
+      }).then(() => this.onLoad());
       this.tiles.set(id, s);
       // a square is about 6 MB once unpacked
       if (this.tiles.size > 10) this.tiles.delete(this.tiles.keys().next().value);
@@ -178,6 +184,9 @@ export class Hrrr {
       const at = gridPoint(lat + a * dLat, lon + b * dLon);
       if (at) chunks.add(`${Math.floor(at.row / CHUNK)}.${Math.floor(at.col / CHUNK)}`);
     }
-    for (const chunk of chunks) await this.square(f.hour, chunk).promise; // one at a time
+    for (const chunk of chunks) { // one at a time
+      await this.square(f.hour, chunk).promise;
+      if (this.unready.has(f.hour) && this.now() - this.unready.get(f.hour) < 180000) return; // the next look takes an older one
+    }
   }
 }

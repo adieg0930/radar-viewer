@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Radar Viewer</title>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=2">
 </head>
 <body>
 <header>
@@ -116,7 +116,8 @@
 
   <script type="module">
     // Browsers may reuse a file for 10 minutes after an update (GitHub Pages does),
-    // which can leave a new page running old code. Recheck every script first.
+    // which can leave a new page running old code or wearing old styles. Recheck
+    // the style sheet and every script first.
     const files = [
       'js/color/defaults.js',
       'js/color/pal.js',
@@ -161,7 +162,14 @@
       'js/warn/layer.js',
       'js/worker.js',
     ];
-    await Promise.all(files.map((f) => fetch(f, { cache: 'no-cache' }).catch(() => {})));
+    const sheet = document.querySelector('link[rel="stylesheet"]');
+    const restyle = fetch(sheet.href, { cache: 'no-cache' }).then(async (r) => {
+      if (!r.ok) return;
+      const style = document.createElement('style');
+      style.textContent = await r.text();
+      sheet.replaceWith(style);
+    });
+    await Promise.all([restyle, ...files.map((f) => fetch(f, { cache: 'no-cache' }))].map((p) => p.catch(() => {})));
     await import('./js/main.js');
   </script>
 </body>

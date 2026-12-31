@@ -64,9 +64,25 @@ assert.deepEqual(model.peek(61.2, -149.9, now), { none: true });
 model.peek(37.06, -88.77, Date.UTC(2026, 11, 31, 9));
 await model.find(Date.UTC(2026, 11, 31, 9)).promise;
 assert.deepEqual(model.peek(37.06, -88.77, Date.UTC(2026, 11, 31, 9)), { none: true });
-// a file not uploaded yet: fall back rather than show half a profile
-missing = '/500mb/DPT/';
-const partial = new Hrrr({ get, now: () => now });
+// the newest analysis is listed but still uploading: use the one before
+missing = '14z_anl.zarr/500mb/DPT/';
+let clock = now;
+const partial = new Hrrr({ get, now: () => clock });
 await partial.preload(37.06, -88.77, now);
-assert.deepEqual(partial.peek(37.06, -88.77, now), { none: true });
+await partial.preload(37.06, -88.77, now);
+assert.equal(partial.peek(37.06, -88.77, now).profile.valid, Date.UTC(2026, 11, 31, 13));
+// once it is complete it takes over
+missing = '';
+clock = now + 4 * 60000;
+partial.peek(37.06, -88.77, now);
+await partial.find(now).promise;
+await partial.preload(37.06, -88.77, now);
+assert.equal(partial.peek(37.06, -88.77, now).profile.valid, Date.UTC(2026, 11, 31, 14));
+// nothing complete at all: leave it to the other service
+missing = '/500mb/DPT/';
+const none = new Hrrr({ get, now: () => now });
+for (let i = 0; i < 4; i++) await none.preload(37.06, -88.77, now);
+none.peek(37.06, -88.77, now);
+await none.find(now).promise;
+assert.deepEqual(none.peek(37.06, -88.77, now), { none: true });
 console.log('hrrr: ok');

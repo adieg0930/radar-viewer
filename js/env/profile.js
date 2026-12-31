@@ -1,5 +1,7 @@
 // Model environment under the cursor (Open-Meteo, GFS/regional blend) and the
 // Donavon hail technique.
+import { meteoJson } from './meteo.js';
+
 // finer spacing low down; fewer variables keeps each request light on the free service
 const LEVELS = [1000, 975, 950, 925, 900, 875, 850, 825, 800, 775, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300, 250, 200];
 const FIRST_DAY = Date.UTC(2021, 2, 23); // oldest GFS pressure-level data in the archive
@@ -35,21 +37,30 @@ export function parseProfile(json, time) {
   return { elev, valid: h.time[k] * 1000, levels };
 }
 
-const cache = new Map();
-export function fetchProfile(lat, lon, time) {
+// A reply covers the whole day, so it is kept by place and day, and places about
+// 20 km apart share one: values aloft change little over that distance.
+const STEP = 0.2; // degrees
+const snap = (v) => (Math.round(v / STEP) * STEP).toFixed(1);
+const hourOf = (time) => Math.round(time / 3600000) * 3600000;
+const cache = new Map(); // "lat,lon,day" -> Promise<reply>
+
+export const profileKey = (lat, lon, time) => `${snap(lat)},${snap(lon)},${new Date(hourOf(time)).toISOString().slice(0, 10)}`;
+/** True when the profile there can be had without asking the service. */
+export const hasProfile = (lat, lon, time) => cache.has(profileKey(lat, lon, time));
+
+export function fetchProfile(lat, lon, time, request, gate) {
   if (time < FIRST_DAY) return Promise.reject(new Error('no model data before Mar 2021'));
-  const la = lat.toFixed(1), lo = lon.toFixed(1), hour = Math.round(time / 3600000);
-  const id = `${la},${lo},${hour}`;
-  let p = cache.get(id);
-  if (!p) {
-    p = fetch(profileUrl(la, lo, hour * 3600000))
-      .then((r) => { if (!r.ok) throw new Error(`model service error ${r.status}`); return r.json(); })
-      .then((j) => parseProfile(j, hour * 3600000));
-    cache.set(id, p);
-    p.catch(() => setTimeout(() => cache.delete(id), 30000)); // retry later, do not hammer
-    if (cache.size > 300) cache.delete(cache.keys().next().value);
+  const id = profileKey(lat, lon, time);
+  let reply = cache.get(id);
+  if (!reply) {
+    reply = meteoJson(profileUrl(snap(lat), snap(lon), hourOf(time)), request, gate);
+    cache.set(id, reply);
+    // forecasts get updated, so look again after an hour; sooner after a failure
+    const drop = (ms) => () => setTimeout(() => cache.delete(id), ms)?.unref?.();
+    reply.then(drop(3600000), drop(30000));
+    if (cache.size > 150) cache.delete(cache.keys().next().value);
   }
-  return p;
+  return reply.then((json) => parseProfile(json, hourOf(time)));
 }
 
 const es = (t) => 6.112 * Math.exp((17.67 * t) / (t + 243.5)); // hPa

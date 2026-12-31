@@ -8,7 +8,7 @@ import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
 import { azimuthLookup, beamHeight, isValid, RF } from './products/field.js';
 import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
 import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/layers.js';
-import { fetchProfile, atHeight, levelOf, donavon } from './env/profile.js';
+import { fetchProfile, hasProfile, profileKey, atHeight, levelOf, donavon } from './env/profile.js';
 import { DEFAULT_TABLES, HC_LABELS, HC_CODES } from './color/defaults.js';
 import { measure, intensityOdds } from './tools/couplet.js';
 import { networksFor, latestAt, category } from './obs/metar.js';
@@ -658,6 +658,7 @@ function buildLightningMenu() {
 let env = { id: '' };          // model profile under the cursor
 const columnCache = { id: '' }; // radar column under the cursor
 let readoutTimer;
+const envKey = (lat, lon, time) => `${profileKey(lat, lon, time)},${Math.round(time / 3600000)}`;
 
 /** Fetch profile and radar column once the cursor rests for a moment. */
 function queueReadout() {
@@ -681,8 +682,14 @@ function queueReadout() {
       }).catch(() => {});
     }
 
-    const envId = `${lat.toFixed(1)},${lon.toFixed(1)},${Math.round(time / 3600000)}`;
-    if (env.id !== envId) {
+    const envId = envKey(lat, lon, time);
+    if (env.id !== envId || env.error) {
+      // a new place costs a request to a limited service: wait for a longer rest
+      if (!hasProfile(lat, lon, time)) {
+        const resting = cursor;
+        await new Promise((done) => setTimeout(done, 600));
+        if (cursor !== resting) return;
+      }
       env = { id: envId };
       const mine = env;
       try { mine.profile = await fetchProfile(lat, lon, time); } catch (e) { mine.error = e.message; }
@@ -699,7 +706,7 @@ const temp = (c) => (state.opts.fahrenheit ? `${Math.round((c * 9) / 5 + 32)}°F
 function environmentLines(field, s, lat, lon) {
   const lines = [];
   const time = field.time;
-  const envId = `${lat.toFixed(1)},${lon.toFixed(1)},${Math.round(time / 3600000)}`;
+  const envId = envKey(lat, lon, time);
   const profile = env.id === envId ? env.profile : null;
   if (profile) {
     const at = atHeight(profile, field.alt + s.height);

@@ -92,7 +92,8 @@ export class ScanData {
       if (keyTime(key) < start) break;
       let v;
       try {
-        v = await this.complete(key, await this.volume(key, nmd, dvl), problems);
+        // older volumes only feed the graphs, so they may share a nearby model point
+        v = await this.complete(key, await this.volume(key, nmd, dvl), problems, k === i ? 0 : 0.25);
       } catch (e) {
         if (k === i) throw e;
         problems.add('some older volumes could not be read');
@@ -146,7 +147,7 @@ export class ScanData {
   }
 
   /** Add model, lightning and county values to a volume. */
-  async complete(key, volume, problems) {
+  async complete(key, volume, problems, near = 0) {
     const cached = this.done.get(key);
     if (cached) return cached;
     let ok = true;
@@ -159,7 +160,7 @@ export class ScanData {
     };
     const places = volume.cells;
     const [env, lightning, counties] = await Promise.all([
-      places.length ? attempt('model values', () => this.s.model.at(places, volume.time)) : [],
+      places.length ? attempt('model values', () => this.s.model.at(places, volume.time, near)) : [],
       places.length ? attempt('lightning', () => this.s.lightning(Math.min(volume.time + 300000, this.s.now()), volume.lon)) : null,
       attempt('county names', () => (this.counties ??= this.s.counties().catch((e) => { this.counties = null; throw e; }))),
     ]);

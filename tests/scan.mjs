@@ -5,6 +5,8 @@ import { readProduct, parseCells, parseMesos } from '../js/scan/products.js';
 import * as T from '../js/scan/tables.js';
 import { ScanData, strikeRate, trendWindow } from '../js/scan/data.js';
 import { ModelPoints, envUrl, envAt } from '../js/scan/env.js';
+import { fetchProfile } from '../js/env/profile.js';
+import { retryAt } from '../js/env/meteo.js';
 import { beamAt, yScale } from '../js/scan/trend.js';
 import { parseLevel3 } from '../js/decode/level3.js';
 
@@ -168,18 +170,38 @@ await data.load('KTLX', at + 2 * 3600000, (u) => updates.push(u));
 assert.equal(updates.at(-1).current, null);
 // once the service says the limit is used up, stop asking for a while
 let asked = 0;
-const spent = new ModelPoints(async () => { asked++; return { ok: false, status: 429 }; });
+const spent = new ModelPoints(async () => { asked++; return { ok: false, status: 429 }; }, { until: 0 });
 await assert.rejects(spent.at([{ lat: 37, lon: -88.75 }], at), /request limit/);
 await assert.rejects(spent.at([{ lat: 36, lon: -88.75 }], at), /request limit/);
 assert.equal(asked, 1);
 assert.ok(spent.blockedUntil - Date.now() > 500000);
-const busy = new ModelPoints(async () => ({ ok: false, status: 429, json: async () => ({ reason: 'Minutely API request limit exceeded.' }) }));
+const busy = new ModelPoints(async () => ({ ok: false, status: 429, json: async () => ({ reason: 'Minutely API request limit exceeded.' }) }), { until: 0 });
 await assert.rejects(busy.at([{ lat: 37, lon: -88.75 }], at), /request limit/);
 assert.ok(busy.blockedUntil - Date.now() <= 60000);
 
 // cells about 20 km apart get their own model values
 const urls = [];
-const fine = new ModelPoints(async (url) => { urls.push(url); return { ok: true, json: async () => [{}, {}] }; });
+const fine = new ModelPoints(async (url) => { urls.push(url); return { ok: true, json: async () => [{}, {}] }; }, { until: 0 });
 await fine.at([{ lat: 37.0, lon: -88.7 }, { lat: 37.2, lon: -88.7 }], at);
 assert.match(urls[0], /latitude=37\.00,37\.20&/);
+// an older volume may use a point already asked for nearby
+await fine.at([{ lat: 37.1, lon: -88.55 }], at, 0.25);
+assert.equal(urls.length, 1);
+
+// the cursor profile: one request serves nearby places and every hour of a day
+let sent = 0;
+const then = Date.UTC(2026, 4, 20, 20); // the profile archive starts in 2021
+const shared = { until: 0 };
+const reply = { elevation: 100, hourly: { time: [then / 1000], ...Object.fromEntries([1000, 850, 700, 500].flatMap((p, n) => [
+  [`temperature_${p}hPa`, [20 - n * 10]], [`dew_point_${p}hPa`, [10 - n * 10]], [`geopotential_height_${p}hPa`, [200 + n * 1800]]])) } };
+const ask = async () => { sent++; return { ok: true, json: async () => reply }; };
+await fetchProfile(37.01, -88.62, then, ask, shared);
+await fetchProfile(37.08, -88.66, then + 3600000, ask, shared);
+assert.equal(sent, 1);
+// a refusal stops both users of the service until the time it names
+const hourly = async () => { sent++; return { ok: false, status: 429, json: async () => ({ reason: 'Hourly API request limit exceeded.' }) }; };
+await assert.rejects(fetchProfile(30, -90, then, hourly, shared), /request limit reached, retry after \d\d:00Z/);
+await assert.rejects(new ModelPoints(ask, shared).at([{ lat: 30, lon: -90 }], at), /request limit/);
+assert.equal(sent, 2);
+assert.equal(retryAt('Daily API request limit exceeded.', Date.UTC(2026, 11, 31, 16, 17)), Date.UTC(2027, 0, 1));
 console.log('scan: ok');

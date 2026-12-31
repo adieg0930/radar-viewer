@@ -95,8 +95,8 @@ point B. Drag either marker to fine tune it; a third right-click starts over and
 
 ## Cursor readout
 
-* **T, Tw, RH** (relative to water) at the beam center height over the cursor, from Open-Meteo model data
-  (nearest hour, sampled every 0.1°). It is a model value, not an observation.
+* **T, Tw, RH** (relative to water) at the beam center height over the cursor, from the latest HRRR analysis
+  (nearest hour, at the closest 3 km model point). It is a model value, not an observation.
   Tw is computed from the psychrometric equation.
 * **50 dBZ top**: highest 50 dBZ echo in the column, from all Level II tilts,
   interpolated between beams. "≥" means it is still there on the highest beam.
@@ -105,8 +105,13 @@ point B. Drag either marker to fine tune it; a third right-click starts over and
   [warning techniques document](https://www.weather.gov/media/crp/Severe_Weather_Warning_Techniques_Buchanan_2019.pdf).
   The number in parentheses is how far above (+) or below (-) that the echo is, in kft.
 
-Model data starts in March 2021. Turn the readout off, or switch to °F, in Options.
-Open-Meteo is free for non-commercial use only and limits request rates.
+The HRRR values come from the public Zarr copy on AWS (`hrrrzarr`). The squares round the radar are
+read in the background and the cursor is looked up from memory, with no request limit. The analysis
+runs an hour or two behind the clock; the readout shows its valid time. Outside the HRRR area, or
+when no recent analysis is there, the readout asks Open-Meteo instead (from March 2021; free for
+non-commercial use, with request limits). To stay inside those it asks only once the cursor rests,
+shares a point among places about 20 km apart, and stops until the limit resets. SCAN uses the same
+allowance. Turn the readout off, or switch to °F, in Options.
 
 ## Warnings and CWAs
 
@@ -193,7 +198,8 @@ and give it a table in `js/color/defaults.js`.
 ## Data credits
 
 NEXRAD data: NOAA, distributed on AWS by NSF Unidata. GOES GLM and MRMS: NOAA open data.
-Model data: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). HDF5 reader:
+Model data: NOAA HRRR through the University of Utah's [hrrrzarr](https://mesowest.utah.edu/html/hrrr/)
+archive, and [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). HDF5 reader:
 [jsfive](https://github.com/usnistgov/jsfive). Boundaries: US Census via
 [us-atlas](https://github.com/topojson/us-atlas). Highways: Natural Earth (public domain).
 Cities: [GeoNames](https://www.geonames.org/) (CC BY 4.0).

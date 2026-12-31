@@ -1,0 +1,183 @@
+// HRRR analyses from the public Zarr copy on AWS (s3://hrrrzarr). The grid is
+// stored in squares of 150 x 150 points (450 km), one small file per variable
+// and level, so the area round a radar can be read once and then looked up
+// from memory. No request limit applies.
+import { unblosc } from './blosc.js';
+
+export const HRRR_URL = 'https://hrrrzarr.s3.amazonaws.com';
+const LEVELS = [1000, 975, 950, 925, 900, 875, 850, 825, 800, 775, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300, 250, 200];
+const SURFACE = [['surface', 'HGT'], ['surface', 'PRES'], ['2m_above_ground', 'TMP'], ['2m_above_ground', 'DPT']];
+const HOUR = 3600000, CHUNK = 150, NX = 1799, NY = 1059, STEP = 3000;
+const OLDEST = 3; // hours an analysis may lag the time asked for
+
+// Lambert conformal grid of the model (sphere, one standard parallel at 38.5 N)
+const RAD = Math.PI / 180, R = 6371229, LAT0 = 38.5 * RAD, LON0 = -97.5;
+const N = Math.sin(LAT0);
+const F = (Math.cos(LAT0) * Math.tan(Math.PI / 4 + LAT0 / 2) ** N) / N;
+const rho = (lat) => (R * F) / Math.tan(Math.PI / 4 + (lat * RAD) / 2) ** N;
+const project = (lat, lon) => {
+  const a = N * ((((lon - LON0 + 540) % 360) - 180) * RAD);
+  return [rho(lat) * Math.sin(a), rho(38.5) - rho(lat) * Math.cos(a)];
+};
+const [X0, Y0] = project(21.138123, -122.719528); // first grid point
+
+/** Nearest grid point {col, row}, or null outside the model area. */
+export function gridPoint(lat, lon) {
+  const [x, y] = project(lat, lon);
+  const col = Math.round((x - X0) / STEP), row = Math.round((y - Y0) / STEP);
+  return col >= 0 && col < NX && row >= 0 && row < NY ? { col, row } : null;
+}
+
+async function download(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout?.(30000) });
+  if (res.status === 404 || res.status === 403) return null;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** Chunk bytes -> the 150 x 150 values. */
+export function values(bytes) {
+  const raw = unblosc(bytes);
+  if (raw.length !== CHUNK * CHUNK * 4) throw new Error('unexpected chunk size');
+  return new Float32Array(raw.buffer, raw.byteOffset, CHUNK * CHUNK);
+}
+
+export class Hrrr {
+  constructor({ get = download, now = () => Date.now(), onLoad = () => {} } = {}) {
+    Object.assign(this, { get, now, onLoad });
+    this.days = new Map(); // "sfc/20261231" -> {read, hours: Promise<Set>}
+    this.tiles = new Map(); // "hour:cj.ci" -> {tile, promise, failed}
+    this.hours = new Map(); // hour -> analysis hour found for it
+  }
+
+  /** Hours of a day that have an analysis in one of the two file sets. */
+  listed(set, day) {
+    const key = `${set}/${day}`;
+    let entry = this.days.get(key);
+    if (!entry || this.now() - entry.read > 180000) {
+      const hours = this.get(`${HRRR_URL}/?list-type=2&prefix=${key}/&delimiter=/`)
+        .then((b) => new Set([...new TextDecoder().decode(b ?? new Uint8Array()).matchAll(/_(\d\d)z_anl\.zarr\//g)].map((m) => +m[1])));
+      entry = { read: this.now(), hours };
+      this.days.set(key, entry);
+      hours.catch(() => this.days.delete(key));
+    }
+    return entry.hours;
+  }
+
+  /** Newest analysis (hours since 1970) at or before the hour of `time`, or null. */
+  async analysis(time) {
+    const want = Math.round(time / HOUR);
+    for (let h = want; h >= want - OLDEST; h--) {
+      if (h * HOUR > this.now()) continue;
+      const d = new Date(h * HOUR).toISOString();
+      const day = d.slice(0, 10).replaceAll('-', ''), hour = +d.slice(11, 13);
+      const [a, b] = await Promise.all([this.listed('sfc', day), this.listed('prs', day)]);
+      if (a.has(hour) && b.has(hour)) return h;
+    }
+    return null;
+  }
+
+  path(hour, set, level, name, chunk) {
+    const d = new Date(hour * HOUR).toISOString();
+    const day = d.slice(0, 10).replaceAll('-', '');
+    return `${HRRR_URL}/${set}/${day}/${day}_${d.slice(11, 13)}z_anl.zarr/${level}/${name}/${level}/${name}/${chunk}`;
+  }
+
+  /** All values for one square of one analysis; throws if any file is missing. */
+  async read(hour, chunk) {
+    const wanted = [
+      ...SURFACE.map(([level, name]) => ({ id: `${level}.${name}`, url: this.path(hour, 'sfc', level, name, chunk) })),
+      ...LEVELS.flatMap((p) => ['TMP', 'DPT', 'HGT'].map((name) => ({ id: `${p}.${name}`, url: this.path(hour, 'prs', `${p}mb`, name, chunk) }))),
+    ];
+    const tile = {};
+    let next = 0, broken = false;
+    const worker = async () => {
+      while (next < wanted.length && !broken) {
+        const { id, url } = wanted[next++];
+        try {
+          const bytes = await this.get(url);
+          if (!bytes) throw new Error('not there yet');
+          tile[id] = values(bytes);
+        } catch (e) { broken = true; throw e; }
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, worker));
+    return tile;
+  }
+
+  /** The stored square for an analysis, starting to read it if need be. */
+  square(hour, chunk) {
+    const id = `${hour}:${chunk}`;
+    let s = this.tiles.get(id);
+    if (s?.failed && this.now() - s.failed > 180000) s = null;
+    if (s) { this.tiles.delete(id); this.tiles.set(id, s); } // last used goes to the back
+    if (!s) {
+      s = { tile: null, failed: 0 };
+      s.promise = this.read(hour, chunk).then((tile) => { s.tile = tile; }, () => { s.failed = this.now(); }).then(() => this.onLoad());
+      this.tiles.set(id, s);
+      // a square is about 6 MB once unpacked
+      if (this.tiles.size > 10) this.tiles.delete(this.tiles.keys().next().value);
+    }
+    return s;
+  }
+
+  /** Which analysis serves `time`; remembered so the cursor can look it up at once. */
+  find(time) {
+    const want = Math.round(time / HOUR);
+    let f = this.hours.get(want);
+    // a newer analysis may have arrived since the last look
+    if (!f || (f.hour !== want && !f.pending && this.now() - f.read > 180000)) {
+      f = { hour: f?.hour, read: this.now(), pending: true };
+      this.hours.set(want, f);
+      f.promise = this.analysis(time).then((h) => h, () => null).then((h) => {
+        f.pending = false;
+        f.hour = h;
+        this.onLoad();
+      });
+    }
+    return f;
+  }
+
+  /**
+   * The profile at a place from what is in memory: {profile}, {loading: true}
+   * while its square is on the way, or {none: true} where HRRR cannot help.
+   */
+  peek(lat, lon, time) {
+    const at = gridPoint(lat, lon);
+    if (!at) return { none: true };
+    const f = this.find(time);
+    if (f.hour === undefined) return { loading: true };
+    if (f.hour === null) return { none: true };
+    const chunk = `${Math.floor(at.row / CHUNK)}.${Math.floor(at.col / CHUNK)}`;
+    let s = this.square(f.hour, chunk);
+    if (!s.tile) return s.failed ? { none: true } : { loading: true };
+    const profile = this.column(s.tile, (at.row % CHUNK) * CHUNK + (at.col % CHUNK), f.hour * HOUR);
+    return profile ? { profile } : { none: true };
+  }
+
+  column(tile, i, valid) {
+    const v = (id) => { const x = tile[id][i]; return x > -9000 ? x : NaN; };
+    const elev = v('surface.HGT');
+    const levels = [{ z: elev + 2, p: v('surface.PRES') / 100, t: v('2m_above_ground.TMP') - 273.15, td: v('2m_above_ground.DPT') - 273.15 }];
+    for (const p of LEVELS) {
+      const z = v(`${p}.HGT`);
+      if (z > elev + 2) levels.push({ z, p, t: v(`${p}.TMP`) - 273.15, td: v(`${p}.DPT`) - 273.15 });
+    }
+    const good = levels.filter((l) => Number.isFinite(l.z + l.p + l.t + l.td)).sort((a, b) => a.z - b.z);
+    return good.length < 3 ? null : { elev, valid, levels: good, source: 'HRRR' };
+  }
+
+  /** Read the squares within `km` of a place in the background. */
+  async preload(lat, lon, time, km = 150) {
+    const f = this.find(time);
+    await f.promise;
+    if (f.hour === null || f.hour === undefined) return;
+    const dLat = km / 111, dLon = km / (111 * Math.cos(lat * RAD));
+    const chunks = new Set();
+    for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) {
+      const at = gridPoint(lat + a * dLat, lon + b * dLon);
+      if (at) chunks.add(`${Math.floor(at.row / CHUNK)}.${Math.floor(at.col / CHUNK)}`);
+    }
+    for (const chunk of chunks) await this.square(f.hour, chunk).promise; // one at a time
+  }
+}

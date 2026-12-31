@@ -8,6 +8,7 @@ import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
 import { azimuthLookup, beamHeight, isValid, RF } from './products/field.js';
 import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
 import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/layers.js';
+import { Hrrr } from './env/hrrr.js';
 import { fetchProfile, hasProfile, profileKey, atHeight, levelOf, donavon } from './env/profile.js';
 import { DEFAULT_TABLES, HC_LABELS, HC_CODES } from './color/defaults.js';
 import { measure, intensityOdds } from './tools/couplet.js';
@@ -655,7 +656,15 @@ function buildLightningMenu() {
 }
 
 // ---------------------------------------------------------------- environment readout
-let env = { id: '' };          // model profile under the cursor
+let env = { id: '' };          // Open-Meteo profile under the cursor, where HRRR cannot help
+// HRRR is read a square at a time and looked up from memory; no request limit
+const model = new Hrrr({ onLoad: () => { draw(); queueReadout(); } });
+
+/** Keep the model round the radar in memory, ready for the cursor. */
+function preloadModel() {
+  const field = state.panels[0]?.field;
+  if (state.opts.env && field && !document.hidden) model.preload(field.lat, field.lon, field.time).catch(() => {});
+}
 const columnCache = { id: '' }; // radar column under the cursor
 let readoutTimer;
 const envKey = (lat, lon, time) => `${profileKey(lat, lon, time)},${Math.round(time / 3600000)}`;
@@ -683,7 +692,7 @@ function queueReadout() {
     }
 
     const envId = envKey(lat, lon, time);
-    if (env.id !== envId || env.error) {
+    if (model.peek(lat, lon, time).none && (env.id !== envId || env.error)) {
       // a new place costs a request to a limited service: wait for a longer rest
       if (!hasProfile(lat, lon, time)) {
         const resting = cursor;
@@ -707,7 +716,8 @@ function environmentLines(field, s, lat, lon) {
   const lines = [];
   const time = field.time;
   const envId = envKey(lat, lon, time);
-  const profile = env.id === envId ? env.profile : null;
+  const hrrr = model.peek(lat, lon, time);
+  const profile = hrrr.profile ?? (hrrr.none && env.id === envId ? env.profile : null);
   if (profile) {
     const at = atHeight(profile, field.alt + s.height);
     lines.push(at ? [`T ${temp(at.t)}  Tw ${temp(at.tw)}  RH ${Math.round(at.rh)}%`, '#9fe8a0'] : ['beam above model profile', '#aaa']);
@@ -738,7 +748,7 @@ function environmentLines(field, s, lat, lon) {
       const diff = topFt === null ? '' : `  (${met ? '+' : ''}${((topFt - need) / 1000).toFixed(1)})`;
       lines.push([`1" hail needs 50 dBZ to ${(need / 1000).toFixed(1)} kft${diff}`, met ? '#ff6b6b' : '#ccc']);
     }
-    lines.push([`model valid ${new Date(profile.valid).toISOString().slice(11, 16)}Z`, '#888']);
+    lines.push([`${profile.source ?? 'Open-Meteo'} valid ${new Date(profile.valid).toISOString().slice(11, 16)}Z`, '#888']);
   }
   return lines;
 }
@@ -1555,6 +1565,7 @@ async function init() {
   }, 20000);
   setInterval(() => { if (state.live && !state.playing && !document.hidden && state.ltg.some((l) => l.visible)) updateLightning(); }, 20000);
   setInterval(() => { if (state.live && !document.hidden) queueScan(); }, 30000);
+  setInterval(preloadModel, 3000); // costs nothing once the squares are in memory
   setInterval(() => { if (state.live && !state.playing && !document.hidden) queueAlerts(); }, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); queueAlerts(); } });
   queueAlerts();

@@ -1,23 +1,34 @@
 <!doctype html><meta charset="utf-8"><title>HRRR file check</title>
+<style>pre{white-space:pre-wrap}</style>
 <pre id="out">reading…
 </pre>
 <script type="module">
-// Reads a few HRRR Zarr objects from the public bucket, to check access and layout.
-const BASE = 'https://hrrrzarr.s3.amazonaws.com';
+// Reads the live HRRR files through the viewer's own reader and prints values
+// at places whose ground height is known.
+import { Hrrr, HRRR_URL } from '../js/env/hrrr.js';
+
 const out = document.getElementById('out');
 const say = (s) => { out.textContent += s + '\n'; };
-const d = new Date(Date.now() - 3 * 3600000);
-const day = d.toISOString().slice(0, 10).replaceAll('-', ''), hr = String(d.getUTCHours()).padStart(2, '0');
-const run = `${day}/${day}_${hr}z_anl.zarr`;
-for (const path of [`prs/${run}/850mb/TMP/850mb/TMP`, `prs/${run}/850mb/HGT/850mb/HGT`, `sfc/${run}/surface/HGT/surface/HGT`,
-  `sfc/${run}/surface/PRES/surface/PRES`, `sfc/${run}/2m_above_ground/DPT/2m_above_ground/DPT`]) {
-  try {
-    const meta = await (await fetch(`${BASE}/${path}/.zarray`)).text();
-    say(path.replace(run, '…') + '\n  ' + meta.replace(/\s+/g, ''));
-    const b = new Uint8Array(await (await fetch(`${BASE}/${path}/4.6`)).arrayBuffer());
-    const v = new DataView(b.buffer);
-    say(`  chunk 4.6: ${b.length} bytes, header ${[...b.slice(0, 4)]} nbytes ${v.getUint32(4, true)} block ${v.getUint32(8, true)} cbytes ${v.getUint32(12, true)}`);
-  } catch (e) { say(`${path}: ${e.message}`); }
+let files = 0, bytes = 0;
+const model = new Hrrr({ get: async (url) => {
+  const r = await fetch(url);
+  if (!r.ok) return null;
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (url.startsWith(HRRR_URL) && !url.includes('list-type')) { files++; bytes += b.length; }
+  return b;
+} });
+const now = Date.now();
+for (const [name, lat, lon] of [['Paducah', 37.06, -88.77], ['Denver airport (1655 m)', 39.86, -104.67],
+  ['Miami (about 2 m)', 25.79, -80.29], ['Atlantic off Florida (0 m)', 26.5, -79.9], ['Seattle-Tacoma (130 m)', 47.45, -122.31]]) {
+  const t = performance.now(), before = files, size = bytes;
+  await model.preload(lat, lon, now);
+  const p = model.peek(lat, lon, now).profile;
+  if (!p) { say(`${name}: nothing`); continue; }
+  const at = (mb) => p.levels.find((l) => l.p === mb);
+  const show = (l) => (l ? `${l.t.toFixed(1)}/${l.td.toFixed(1)} C at ${Math.round(l.z)} m` : '-');
+  say(`${name}: ground ${Math.round(p.elev)} m, valid ${new Date(p.valid).toISOString().slice(11, 16)}Z`
+    + `\n  2 m ${show(p.levels[0])}, 850 ${show(at(850))}, 500 ${show(at(500))}`
+    + `\n  read ${files - before} files, ${((bytes - size) / 1e6).toFixed(1)} MB in ${((performance.now() - t) / 1000).toFixed(1)} s`);
 }
 say('done');
 </script>

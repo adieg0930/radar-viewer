@@ -39,13 +39,48 @@ const button = (x, y, w, label, view, cls = 'blue') => `<g ${view ? `data-view="
 const cell = (x, y, label, value, tone = 'ok', w = 190, split = 100) => `${rect(x, y, w, 21, 'label')}${rect(x + split, y, w - split, 21, `lamp-${tone}`)}
   ${text(x + 5, y + 15, label)}${text(x + split + (w - split) / 2, y + 15, value, 'mid')}`;
 
-/** The radome: elevation in the middle, a dark arc toward the azimuth. */
-function radome(radial) {
-  const cx = 150, cy = 140, r = 46;
-  const at = (deg) => `${(cx + r * Math.sin(deg * Math.PI / 180)).toFixed(1)} ${(cy - r * Math.cos(deg * Math.PI / 180)).toFixed(1)}`;
-  return `<circle cx="${cx}" cy="${cy}" r="54" class="dome"/>${radial
-    ? `<path d="M${at(radial.az - 28)}A${r} ${r} 0 0 1 ${at(radial.az + 28)}" class="sweep"/>` : ''}
-    ${text(cx, cy + 8, radial ? radial.elev.toFixed(1) : '--', 'mid big')}`;
+const RING = 2 * Math.PI * 46; // length of the bar round the radome
+const bar = (swept) => `${(swept / 360 * RING).toFixed(1)} ${RING.toFixed(1)}`;
+const turn = (start) => `rotate(${(start - 90).toFixed(1)} 150 140)`; // a circle's path starts at 3 o'clock
+
+/** The radome: elevation in the middle, a dark bar that closes as the cut is scanned. */
+function radome(sweep) {
+  return `<circle cx="150" cy="140" r="54" class="dome"/>${sweep
+    ? `<circle cx="150" cy="140" r="46" class="sweep" transform="${turn(sweep.start)}" stroke-dasharray="${bar(sweep.swept)}"/>` : ''}
+    <text x="150" y="148" class="mid big elev">${sweep ? sweep.elev.toFixed(1) : '--'}</text>`;
+}
+
+const FILL = 20; // degrees per second, about the antenna's own pace
+
+/**
+ * What the radome shows. Data arrives a chunk at a time, so the bar is eased
+ * up to the last reported position, and a finished cut closes its circle
+ * before the next one starts.
+ */
+export class Sweep {
+  constructor() { this.now = null; this.next = null; this.hold = 0; }
+
+  set(radial) {
+    this.next = { cut: radial.cut, elev: radial.elev, start: radial.start, swept: radial.swept };
+    this.now ??= { ...this.next };
+  }
+
+  /** Move on by `dt` seconds. Returns what to draw. */
+  step(dt) {
+    const { now, next } = this;
+    if (!now) return null;
+    if (now.cut === next.cut && next.swept >= now.swept - 5) {
+      const gap = next.swept - now.swept;
+      this.now = { ...next, swept: now.swept + Math.min(Math.max(gap, 0), Math.max(FILL, gap / 3) * dt) };
+      this.hold = 0;
+    } else if (now.swept < 360) { // the radar has moved on: close the old circle first
+      now.swept = Math.min(360, now.swept + Math.max(120, (360 - now.swept) * 1.5) * dt);
+    } else if ((this.hold += dt) >= 0.8) {
+      this.now = { ...next, swept: 0 };
+      this.hold = 0;
+    }
+    return this.now;
+  }
 }
 
 /** One line per elevation in the VCP, the one being scanned picked out. */
@@ -59,7 +94,7 @@ function fan(vcp, radial) {
   }).join('');
 }
 
-function drawing(report, { site, live }) {
+function drawing(report, { site, live, sweep }) {
   const { status: s, performance: p, vcp } = report;
   const radial = live ? report.radial : null;
   const oper = `${s.state}/${OPER[s.level]}`;
@@ -70,8 +105,8 @@ function drawing(report, { site, live }) {
     ${s.summary.map((g, i) => `<g data-view="alarms" class="press">${rect(8, 40 + i * 24, 42, 20, 'lamp-bad')}${text(29, 55 + i * 24, GROUPS[g] ?? g, 'mid white')}</g>`).join('')}
     ${fan(vcp, radial)}
     <path d="M118 195L190 195L190 372L118 372ZM118 195L190 254L118 313L190 372M190 195L118 254L190 313L118 372M118 254H190M118 313H190M154 195V372" class="steel"/>
-    ${radome(radial)}
-    <g data-view="alarms" class="press">${rect(82, 62, 140, 22, `lamp-${['ok', 'warn', 'orange', 'bad'][s.level]}`)}${text(152, 78, oper, 'mid')}</g>
+    ${radome(radial && (sweep ?? radial))}
+    <g data-view="alarms" class="press">${rect(62, 62, 176, 22, `lamp-${['ok', 'warn', 'orange', 'bad'][s.level]}`)}${text(150, 78, oper, 'mid')}</g>
     ${button(240, 46, 92, `VCP ${s.vcpLocal ? 'L' : 'R'}${s.vcp}`, vcp ? 'vcp' : '')}
     ${cell(374, 42, 'SAILS:', vcp?.sails ? `×${vcp.sails}` : 'OFF', vcp?.sails ? 'ok' : 'na', 160, 92)}
     ${cell(374, 63, 'AVSET:', s.avset === 'Enabled' ? 'ON' : 'OFF', s.avset === 'Enabled' ? 'ok' : 'warn', 160, 92)}
@@ -97,7 +132,7 @@ function drawing(report, { site, live }) {
     ${cell(8, 535, 'Control:', s.control.startsWith('RPG') ? 'RPG' : s.control.startsWith('Local o') ? 'LOCAL' : 'EITHER', 'ok', 170, 100)}
     ${cell(8, 562, 'Power:', s.onGenerator ? 'GENERATOR' : 'UTILITY', s.onGenerator ? 'bad' : 'ok', 170, 76)}
     ${cell(186, 535, 'Clutter Det:', s.cmd ? 'ON' : 'OFF', s.cmd ? 'ok' : 'warn', 166, 104)}
-    ${cell(186, 562, 'Transmitter:', (p?.transmitter ?? '--').toUpperCase(), !p ? 'na' : p.transmitter === 'Ready' ? 'ok' : 'warn', 166, 92)}
+    ${cell(186, 562, 'Transmitter:', (p?.transmitter ?? '--').toUpperCase(), !p ? 'na' : p.transmitter === 'Ready' ? 'ok' : 'warn', 170, 101)}
     ${cell(360, 535, 'Calib H:', `${s.calibH.toFixed(2)}`, 'na', 174, 104)}
     ${cell(360, 562, 'ZDR offset:', p ? p.zdrOffset.toFixed(2) : '--', 'na', 174, 104)}
   </svg>`;
@@ -193,6 +228,8 @@ export class StatusPanel {
     this.shown = '';
     this.view = 'main';
     this.last = null; // { report, info } on screen
+    this.sweep = new Sweep();
+    this.frame = 0;
     body.addEventListener('click', (e) => {
       const view = e.target.closest('[data-view]')?.getAttribute('data-view');
       if (!view) return;
@@ -203,12 +240,35 @@ export class StatusPanel {
   }
 
   _draw() {
-    if (this.last) this._show(render(this.last.report, this.view, this.last.info));
+    if (!this.last) return;
+    const { report, info } = this.last;
+    this._show(render(report, this.view, { ...info, sweep: this.sweep.now }));
+  }
+
+  /** Fill the bar between reads of the feed. */
+  _animate() {
+    if (this.frame) return;
+    let then = performance.now();
+    const tick = (at) => {
+      if (!this.open || !this.last?.info.live) { this.frame = 0; return; }
+      const s = this.sweep.step(Math.min(0.5, Math.max(0, (at - then) / 1000)));
+      then = at;
+      const ring = this.body.querySelector('.sweep');
+      if (s && ring) {
+        ring.setAttribute('transform', turn(s.start));
+        ring.setAttribute('stroke-dasharray', bar(s.swept));
+        this.body.querySelector('.elev').textContent = s.elev.toFixed(1);
+      }
+      this.frame = requestAnimationFrame(tick);
+    };
+    this.frame = requestAnimationFrame(tick);
   }
 
   _report(report, info) {
     this.last = { report, info: { ...info, fahrenheit: this.fahrenheit() } };
+    if (info.live && report.radial) this.sweep.set(report.radial);
     this._draw();
+    if (info.live) this._animate();
   }
 
   get open() { return !this.el.hidden; }
@@ -243,6 +303,7 @@ export class StatusPanel {
         again = POLL_MS;
         if (this.feed?.site !== want.site) {
           this.feed = new LiveStatus(want.site, this.decode);
+          this.sweep = new Sweep();
           this.last = null;
           this._show('<p class="hint">Reading the radar feed…</p>');
         }

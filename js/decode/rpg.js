@@ -103,7 +103,12 @@ export function readRpg(records, into = { status: [], performance: null, vcp: nu
         if (s + 28 <= u8.length) {
           const time = nexradDate(dv.getUint16(s + 8), dv.getUint32(s + 4));
           if (!into.radial || time >= into.radial.time) {
-            into.radial = { time, az: dv.getFloat32(s + 12), status: u8[s + 21], cut: u8[s + 22], elev: dv.getFloat32(s + 24) };
+            const az = dv.getFloat32(s + 12), num = dv.getUint16(s + 10), status = u8[s + 21];
+            const spacing = u8[s + 20] === 1 ? 0.5 : 1;
+            // how far round this cut the antenna has come, and where it began
+            const swept = status === 2 || status === 4 ? 360 : Math.min(360, num * spacing);
+            const start = (az - (num - 1) * spacing + 720) % 360;
+            into.radial = { time, az, status, cut: u8[s + 22], elev: dv.getFloat32(s + 24), start, swept };
           }
         }
         pos += 12 + size * 2;

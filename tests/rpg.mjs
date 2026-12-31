@@ -1,4 +1,5 @@
 // Radar status messages, alarm decoding and following the chunk feed.
+import { Sweep } from '../js/rpg/panel.js';
 import assert from 'node:assert/strict';
 import { readRpg, parseStatus, parseVcp } from '../js/decode/rpg.js';
 import { LiveStatus, emptyReport, merge, newReport } from '../js/rpg/status.js';
@@ -82,4 +83,21 @@ volumes[8] = [];
 add(8, 1, Date.now() + 1000, 'S'); add(8, 2, volumes[8][0].time);
 await live.poll();
 assert.deepEqual(read.splice(0), ['8:1', '8:2']);
+// ---- the bar round the radome: fills, closes its circle, then starts over
+const sw = new Sweep();
+sw.set({ cut: 1, elev: 0.5, start: 40, swept: 60 });
+assert.equal(sw.step(0.1).swept, 60); // joining mid-cut shows where the radar is
+sw.set({ cut: 1, elev: 0.5, start: 40, swept: 120 });
+assert.equal(sw.step(1).swept, 80); // eased, never past what was reported
+for (let i = 0; i < 20; i++) sw.step(0.5);
+assert.equal(sw.now.swept, 120);
+sw.set({ cut: 2, elev: 0.9, start: 300, swept: 60 });
+assert.equal(sw.step(0.1).cut, 1); // still closing the old circle
+for (let i = 0; i < 100 && sw.now.swept < 360; i++) sw.step(0.1);
+assert.deepEqual([sw.now.cut, sw.now.swept], [1, 360]);
+for (let i = 0; i < 10 && sw.now.cut === 1; i++) sw.step(0.2);
+assert.deepEqual([sw.now.cut, sw.now.swept], [2, 0]);
+for (let i = 0; i < 20; i++) sw.step(0.5);
+assert.deepEqual([sw.now.swept, sw.now.start], [60, 300]);
+
 console.log('rpg: ok');

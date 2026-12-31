@@ -1,0 +1,217 @@
+// WebGL2 drawing: radar data sampled per pixel in polar coordinates, plus map lines.
+import { mercX, mercY, RE43, R_EARTH } from './geo.js';
+import { azimuthLookup } from '../products/field.js';
+import { LUT_SIZE } from '../color/pal.js';
+
+const QUAD_VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.0-1.0,0,1); }`;
+
+const RADAR_FS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D uData, uAz, uLut;
+uniform vec2 uOrigin, uSize, uOffset;
+uniform float uScale, uLat, uFirst, uGate, uElev, uFactor, uShift, uMin, uMax;
+uniform int uGates, uRays, uSmooth;
+uniform vec4 uRf;
+out vec4 color;
+const float PI = 3.14159265358979;
+float sample_(int g, int r){ return texelFetch(uData, ivec2(g, r), 0).r; }
+void main(){
+  vec2 px = gl_FragCoord.xy - uOrigin - uSize*0.5;
+  vec2 d = uOffset + vec2(px.x, -px.y)/uScale;          // mercator offset from the radar
+  float dLon = d.x*2.0*PI;
+  float u = -d.y*2.0*PI, c = cos(uLat), s = sin(uLat);  // series inverse of mercator
+  float dLat = u*c - u*u*0.5*s*c + u*u*u/6.0*c*(s*s-c*c);
+  float lat = uLat + dLat;
+  float sLat = sin(dLat*0.5), sLon = sin(dLon*0.5);
+  float a = sLat*sLat + c*cos(lat)*sLon*sLon;
+  float ground = 2.0*${R_EARTH.toFixed(1)}*asin(min(1.0, sqrt(a)));
+  float az = atan(sin(dLon)*cos(lat), sin(dLat) + 2.0*s*cos(lat)*sLon*sLon);
+  float deg = mod(degrees(az)+360.0, 360.0);
+  float th = ground/${RE43.toFixed(1)};
+  float range = ${RE43.toFixed(1)}*sin(th)/cos(uElev+th);
+  float gf = (range-uFirst)/uGate;
+  int g = int(floor(gf+0.5));
+  if (g < 0 || g >= uGates) discard;
+  int k = min(int(deg*10.0), 3599);
+  int r = int(texelFetch(uAz, ivec2(k % 360, k / 360), 0).r);
+  if (r < 0) discard;
+  float v = sample_(g, r);
+  if (v < -9000.0) discard;
+  if (v < -8000.0) { color = uRf; return; }
+  if (uSmooth == 1) {
+    float azc = texelFetch(uAz, ivec2(360, r), 0).r;    // ray centre azimuths live past column 360
+    float diff = mod(deg - azc + 540.0, 360.0) - 180.0;
+    int r2 = (r + (diff >= 0.0 ? 1 : uRays-1)) % uRays;
+    int g2 = clamp(g + (gf >= float(g) ? 1 : -1), 0, uGates-1);
+    float fg = abs(gf - float(g));
+    float fr = clamp(abs(diff)*float(uRays)/360.0, 0.0, 1.0);
+    float sum = v*(1.0-fg)*(1.0-fr), w = (1.0-fg)*(1.0-fr), t;
+    t = sample_(g2, r);  if (t > -8000.0) { sum += t*fg*(1.0-fr); w += fg*(1.0-fr); }
+    t = sample_(g, r2);  if (t > -8000.0) { sum += t*(1.0-fg)*fr; w += (1.0-fg)*fr; }
+    t = sample_(g2, r2); if (t > -8000.0) { sum += t*fg*fr; w += fg*fr; }
+    if (w > 0.0) v = sum/w;
+  }
+  float x = (v*uFactor + uShift - uMin)/(uMax-uMin);
+  if (x < 0.0) discard;
+  color = texelFetch(uLut, ivec2(min(int(x*${LUT_SIZE}.0), ${LUT_SIZE - 1}), 0), 0);
+  if (color.a == 0.0) discard;
+}`;
+
+const LINE_VS = `#version 300 es
+in vec2 aPos; uniform vec2 uCenter, uSize, uNudge; uniform float uScale;
+void main(){ vec2 p = (aPos-uCenter)*uScale + uNudge; gl_Position = vec4(p.x*2.0/uSize.x, -p.y*2.0/uSize.y, 0, 1); }`;
+const LINE_FS = `#version 300 es
+precision mediump float; uniform vec4 uColor; out vec4 color; void main(){ color = uColor; }`;
+
+// line vertices are stored relative to this point to keep float32 precision
+const BASE_X = mercX(-97), BASE_Y = mercY(38);
+
+export class GLMap {
+  constructor(canvas) {
+    const gl = canvas.getContext('webgl2', { antialias: false, preserveDrawingBuffer: true });
+    if (!gl) throw new Error('This viewer needs a browser with WebGL2');
+    this.gl = gl;
+    this.radar = this.program(QUAD_VS, RADAR_FS);
+    this.line = this.program(LINE_VS, LINE_FS);
+    this.layers = {};
+    this.textures = new Map(); // field -> textures
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  }
+
+  program(vs, fs) {
+    const gl = this.gl, p = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {};
+    for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+      const name = gl.getActiveUniform(p, i).name;
+      u[name] = gl.getUniformLocation(p, name);
+    }
+    return { p, u };
+  }
+
+  /** lines: array of polylines [[lon,lat],...] */
+  addLayer(name, lines, color, thick = false) {
+    const gl = this.gl;
+    let n = 0;
+    for (const l of lines) n += (l.length - 1) * 4;
+    const v = new Float32Array(n);
+    let k = 0;
+    for (const l of lines) {
+      for (let i = 1; i < l.length; i++) {
+        v[k++] = mercX(l[i - 1][0]) - BASE_X; v[k++] = mercY(l[i - 1][1]) - BASE_Y;
+        v[k++] = mercX(l[i][0]) - BASE_X; v[k++] = mercY(l[i][1]) - BASE_Y;
+      }
+    }
+    const vao = gl.createVertexArray(), buf = gl.createBuffer();
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    this.layers[name] = { vao, count: n / 2, color, thick, visible: true };
+  }
+
+  texture(unit, internal, width, height, format, type, data) {
+    const gl = this.gl, t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internal, width, height, 0, format, type, data);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+
+  fieldTextures(field) {
+    let t = this.textures.get(field);
+    if (t) return t;
+    const gl = this.gl;
+    const data = this.texture(0, gl.R32F, field.ngates, field.nrays, gl.RED, gl.FLOAT, field.data);
+    // columns 0..359: azimuth lookup (10 rows of 360); column 360: ray centre azimuths
+    const lut = azimuthLookup(field), rows = Math.max(10, field.nrays);
+    const az = new Float32Array(361 * rows).fill(-1);
+    for (let k = 0; k < 3600; k++) az[Math.floor(k / 360) * 361 + (k % 360)] = lut[k];
+    for (let r = 0; r < field.nrays; r++) az[r * 361 + 360] = field.az[r];
+    t = { data, az: this.texture(1, gl.R32F, 361, rows, gl.RED, gl.FLOAT, az) };
+    this.textures.set(field, t);
+    while (this.textures.size > 48) {
+      const [old, v] = this.textures.entries().next().value;
+      gl.deleteTexture(v.data); gl.deleteTexture(v.az);
+      this.textures.delete(old);
+    }
+    return t;
+  }
+
+  colorTexture(entry) {
+    if (!entry.tex) entry.tex = this.texture(2, this.gl.RGBA8, LUT_SIZE, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, entry.lut);
+    return entry.tex;
+  }
+
+  clear() {
+    const gl = this.gl;
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  /** rect: {x,y,w,h} in device pixels from the top left. view: {cx,cy,scale(device px per world)} */
+  drawPanel(rect, view, field, colors, smooth) {
+    const gl = this.gl;
+    const y = gl.canvas.height - rect.y - rect.h;
+    gl.enable(gl.SCISSOR_TEST);
+    gl.viewport(rect.x, y, rect.w, rect.h);
+    gl.scissor(rect.x, y, rect.w, rect.h);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    if (field && colors) {
+      const t = this.fieldTextures(field);
+      const { p, u } = this.radar;
+      gl.useProgram(p);
+      gl.bindVertexArray(null);
+      const ct = this.colorTexture(colors);
+      [t.data, t.az, ct].forEach((tex, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex); });
+      gl.uniform1i(u.uData, 0); gl.uniform1i(u.uAz, 1); gl.uniform1i(u.uLut, 2);
+      gl.uniform2f(u.uOrigin, rect.x, y);
+      gl.uniform2f(u.uSize, rect.w, rect.h);
+      // computed in doubles here so the shader only ever sees small offsets
+      gl.uniform2f(u.uOffset, view.cx - mercX(field.lon), view.cy - mercY(field.lat));
+      gl.uniform1f(u.uScale, view.scale);
+      gl.uniform1f(u.uLat, (field.lat * Math.PI) / 180);
+      gl.uniform1f(u.uFirst, field.firstGate);
+      gl.uniform1f(u.uGate, field.gateSize);
+      gl.uniform1f(u.uElev, (field.elev * Math.PI) / 180);
+      gl.uniform1f(u.uFactor, colors.factor);
+      gl.uniform1f(u.uShift, colors.offset);
+      gl.uniform1f(u.uMin, colors.min);
+      gl.uniform1f(u.uMax, colors.max);
+      gl.uniform1i(u.uGates, field.ngates);
+      gl.uniform1i(u.uRays, field.nrays);
+      gl.uniform1i(u.uSmooth, smooth && colors.kind !== 'HC' ? 1 : 0);
+      gl.uniform4fv(u.uRf, colors.rf.map((c) => c / 255));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    const { p, u } = this.line;
+    gl.useProgram(p);
+    gl.uniform2f(u.uCenter, view.cx - BASE_X, view.cy - BASE_Y);
+    gl.uniform2f(u.uSize, rect.w, rect.h);
+    gl.uniform1f(u.uScale, view.scale);
+    for (const layer of Object.values(this.layers)) {
+      if (!layer.visible) continue;
+      gl.bindVertexArray(layer.vao);
+      gl.uniform4fv(u.uColor, layer.color);
+      for (const [dx, dy] of layer.thick ? [[0, 0], [1, 0], [0, 1]] : [[0, 0]]) {
+        gl.uniform2f(u.uNudge, dx, dy);
+        gl.drawArrays(gl.LINES, 0, layer.count);
+      }
+    }
+    gl.bindVertexArray(null);
+  }
+}

@@ -1,0 +1,859 @@
+import { GLMap } from './render/gl.js';
+import { mercX, mercY, invX, invY, inverse, destination, slantRange } from './render/geo.js';
+import { splitRecords } from './decode/level2.js';
+import { rpcWorker } from './data/rpc.js';
+import { listL2, listL3, latest, fetchObject, keyTime } from './data/s3.js';
+import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
+import { azimuthLookup, beamHeight, isValid, RF } from './products/field.js';
+import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
+import { DEFAULT_TABLES, HC_LABELS, HC_CODES } from './color/defaults.js';
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(`radar.${k}`)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(`radar.${k}`, JSON.stringify(v)); } catch { /* storage unavailable */ } },
+};
+
+const DEFAULT_OPTS = { smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
+  dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500 };
+
+const state = {
+  site: store.get('site', 'KPAH'),
+  source: store.get('source', 'l2'),
+  live: true,
+  time: Date.now(),
+  count: 1,
+  nPanels: store.get('nPanels', 1),
+  panels: store.get('products', ['Z', 'V', 'CC', 'ZDR']).map((p) => ({ product: p, field: null, note: '' })),
+  active: 0,
+  angle: 0.5,
+  cut: -1,
+  view: store.get('view', null),
+  opts: { ...DEFAULT_OPTS, ...store.get('opts', {}) },
+  frames: [], // [{time, key}] of the active timeline
+  frame: 0,
+  playing: false,
+  localFile: null,
+};
+
+let sites = [];
+const stage = $('stage'), overlay = $('overlay'), ctx = overlay.getContext('2d');
+let map;
+try { map = new GLMap($('gl')); } catch (e) { $('status').textContent = e.message; throw e; }
+const engine = rpcWorker(new URL('./worker.js', import.meta.url));
+const bzPool = Array.from({ length: Math.min(8, Math.max(2, (navigator.hardwareConcurrency || 4) - 1)) },
+  () => rpcWorker(new URL('./decode/bzworker.js', import.meta.url)));
+let cities = [];
+
+// ---------------------------------------------------------------- colour tables
+const custom = store.get('tables', {});
+const compiled = new Map();
+function compile(kind, src) {
+  const text = src?.text ?? DEFAULT_TABLES[kind];
+  const table = /<color\b/i.test(text) ? parseCmap(text, src.min, src.max) : parsePal(text);
+  const base = kind === 'SRV' ? 'VEL' : kind;
+  return { kind, table, ...buildLut(table), factor: unitFactor(table, base), offset: table.offset, rf: table.rf };
+}
+function colorsFor(kind) {
+  let c = compiled.get(kind);
+  if (!c) {
+    try { c = compile(kind, custom[kind]); } catch { delete custom[kind]; c = compile(kind); }
+    compiled.set(kind, c);
+  }
+  return c;
+}
+
+// ---------------------------------------------------------------- data loading
+function lru(max) {
+  const m = new Map();
+  return {
+    get(k) { const v = m.get(k); if (v !== undefined) { m.delete(k); m.set(k, v); } return v; },
+    set(k, v) { m.delete(k); m.set(k, v); while (m.size > max) m.delete(m.keys().next().value); },
+    delete(k) { m.delete(k); },
+    clear() { m.clear(); },
+  };
+}
+const files = lru(24); // key -> Promise<bytes>
+const summaries = lru(64); // key -> volume summary
+const fields = lru(96); // request -> field
+const loading = new Map();
+const once = (k, fn) => {
+  if (!loading.has(k)) loading.set(k, fn().finally(() => loading.delete(k)));
+  return loading.get(k);
+};
+
+function getFile(bucket, key) {
+  let p = files.get(key);
+  if (!p) {
+    p = fetchObject(bucket, key).catch((e) => { files.delete(key); throw e; });
+    files.set(key, p);
+  }
+  return p;
+}
+
+const gunzip = async (u8) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+
+function loadVolume(key) {
+  return once(`vol:${key}`, async () => {
+    status(`Loading ${key.split('/').pop()}…`);
+    let bytes = await getFile('l2', key);
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
+    const { header, records } = splitRecords(bytes);
+    const out = await Promise.all(records.map((r, i) => (r.compressed
+      ? bzPool[i % bzPool.length]({ bytes: r.data.slice() })
+      : Promise.resolve(r.data.slice()))));
+    const summary = await engine({ type: 'addVolume', args: { key, header, records: out } }, out.map((o) => o.buffer));
+    summaries.set(key, summary);
+    status('');
+    return summary;
+  });
+}
+
+const tdsOpts = () => ({ minDbz: state.opts.tdsDbz, maxCC: state.opts.tdsCC, minShear: state.opts.tdsShear / 1000, maxHeight: state.opts.tdsHeight });
+const computeOpts = () => ({ dealias: state.opts.dealias, stormDir: state.opts.stormDir, stormSpeed: state.opts.stormSpeed, minDbz: state.opts.minDbz, tds: tdsOpts() });
+
+/** Index of the tilt nearest the selected angle that has this product. */
+function tiltIndex(summary, product) {
+  let best = -1;
+  summary.tilts.forEach((t, i) => {
+    if (t.cuts[product]?.length && (best < 0 || Math.abs(t.angle - state.angle) < Math.abs(summary.tilts[best].angle - state.angle))) best = i;
+  });
+  return best;
+}
+
+async function level2Field(key, product) {
+  const summary = summaries.get(key) || await loadVolume(key);
+  const tilt = tiltIndex(summary, product);
+  if (tilt < 0) return null;
+  const opts = computeOpts();
+  const id = `${key}|${tilt}|${product}|${state.cut}|${JSON.stringify(opts)}`;
+  let f = fields.get(id);
+  if (f) return f;
+  return once(id, async () => {
+    const ask = () => engine({ type: 'compute', args: { key, tilt, product, cut: state.cut, opts } });
+    let r = await ask();
+    if (r.evicted) { await loadVolume(key); r = await ask(); }
+    if (r.field) { r.field.site = summary.icao || state.site; fields.set(id, r.field); }
+    return r.field;
+  });
+}
+
+async function level3Field(key) {
+  let f = fields.get(key);
+  if (f) return f;
+  return once(key, async () => {
+    const bytes = await getFile('l3', key);
+    const { field } = await engine({ type: 'level3', args: { bytes } });
+    if (field) {
+      const [sss, code] = key.split('_');
+      const p = L3_PRODUCTS.find((x) => (x.tilts
+        ? code.slice(2) === (typeof x.suffix === 'function' ? x.suffix(code.slice(0, 2)) : x.suffix)
+        : x.code === code));
+      Object.assign(field, { site: sites.find((x) => x.id.slice(1) === sss)?.id ?? sss,
+        product: p?.id ?? field.kind, table: p?.table ?? field.kind });
+      fields.set(key, field);
+    }
+    return field;
+  });
+}
+
+/** Mnemonic for a Level III product on the tilt nearest the selected angle. */
+function l3Code(p) {
+  if (!p.tilts) return p.code;
+  const t = L3_TILTS.filter((x) => p.tilts === true || p.tilts.includes(x.id))
+    .reduce((a, b) => (Math.abs(b.angle - state.angle) < Math.abs(a.angle - state.angle) ? b : a));
+  return t.id + (typeof p.suffix === 'function' ? p.suffix(t.id) : p.suffix);
+}
+
+const productList = () => (state.source === 'l2' ? L2_PRODUCTS : L3_PRODUCTS);
+/** Keep a panel's product valid when switching between Level 2 and Level 3. */
+function mapProduct(id) {
+  const list = productList();
+  if (list.some((p) => p.id === id)) return id;
+  const alias = { SRV: 'SRM', SRM: 'SRV', HHC: 'CC', HC: 'CC' }[id];
+  return list.some((p) => p.id === alias) ? alias : 'Z';
+}
+
+// ---------------------------------------------------------------- timeline
+let listing = { sig: '', byProduct: {} };
+let generation = 0;
+const visiblePanels = () => state.panels.slice(0, state.nPanels);
+const endTime = () => (state.live ? Date.now() + 600000 : state.time);
+
+async function loadTimeline(keepFrame = false) {
+  if (state.localFile) return show();
+  const gen = ++generation;
+  const site = state.site, end = endTime(), n = state.count;
+  try {
+    status(`Listing ${site}…`);
+    const byProduct = {};
+    if (state.source === 'l2') {
+      byProduct.l2 = await latest((t) => listL2(site, t), end, n);
+    } else {
+      await Promise.all(visiblePanels().map(async (panel) => {
+        const p = L3_PRODUCTS.find((x) => x.id === panel.product);
+        byProduct[panel.product] = await latest((t) => listL3(site, l3Code(p), t), end, n);
+      }));
+    }
+    if (gen !== generation) return;
+    listing = { byProduct };
+    const main = byProduct.l2 ?? byProduct[state.panels[state.active].product] ?? [];
+    const atEnd = state.frame >= state.frames.length - 1;
+    state.frames = main.map((key) => ({ key, time: keyTime(key) }));
+    state.frame = keepFrame && !atEnd ? Math.min(state.frame, state.frames.length - 1) : state.frames.length - 1;
+    status('');
+    if (!state.frames.length) {
+      for (const p of state.panels) { p.field = null; p.note = ''; }
+      status(`No ${state.source === 'l2' ? 'Level 2 volumes' : 'Level 3 products'} found for ${site} at that time`, true);
+      draw();
+      return;
+    }
+    await show();
+  } catch (e) {
+    if (gen === generation) status(e.message, true);
+  }
+}
+
+async function fieldFor(panel, frame) {
+  if (state.localFile) {
+    return state.localFile.level2 ? level2Field(state.localFile.key, panel.product) : state.localFile.field;
+  }
+  if (!frame) return null;
+  if (state.source === 'l2') return level2Field(frame.key, panel.product);
+  const keys = listing.byProduct[panel.product] ?? [];
+  let best = null;
+  for (const k of keys) if (!best || Math.abs(keyTime(k) - frame.time) < Math.abs(keyTime(best) - frame.time)) best = k;
+  return best ? level3Field(best) : null;
+}
+
+let showToken = 0;
+async function show() {
+  const token = ++showToken;
+  const frame = state.frames[state.frame];
+  await Promise.all(visiblePanels().map(async (panel) => {
+    try {
+      const f = await fieldFor(panel, frame);
+      if (token !== showToken) return;
+      panel.field = f;
+      panel.note = !f ? `${panel.product}: not available` : panel.product === 'TDS' && !f.gates ? 'No debris signature found' : '';
+    } catch (e) {
+      if (token !== showToken) return;
+      panel.field = null; panel.note = `${panel.product}: ${e.message}`;
+      status(e.message, true);
+    }
+    draw();
+  }));
+  if (token !== showToken) return;
+  syncTiltUi();
+  draw();
+}
+
+// ---------------------------------------------------------------- view
+const size = () => ({ w: stage.clientWidth, h: stage.clientHeight });
+function panelRects() {
+  const { w, h } = size(), n = state.nPanels;
+  const cols = n === 1 ? 1 : n === 2 ? (w >= h ? 2 : 1) : 2;
+  const rows = Math.ceil(n / cols);
+  return Array.from({ length: n }, (_, i) => ({
+    x: Math.round((i % cols) * w / cols), y: Math.round(Math.floor(i / cols) * h / rows),
+    w: Math.floor(w / cols) - (cols > 1 ? 1 : 0), h: Math.floor(h / rows) - (rows > 1 ? 1 : 0),
+  }));
+}
+const worldPx = () => 256 * 2 ** state.view.zoom;
+const project = (rect, lon, lat) => [rect.x + rect.w / 2 + (mercX(lon) - state.view.cx) * worldPx(),
+  rect.y + rect.h / 2 + (mercY(lat) - state.view.cy) * worldPx()];
+const unproject = (rect, x, y) => {
+  const wx = state.view.cx + (x - rect.x - rect.w / 2) / worldPx(), wy = state.view.cy + (y - rect.y - rect.h / 2) / worldPx();
+  return { lon: invX(wx), lat: invY(wy), wx, wy };
+};
+const rectAt = (x, y) => panelRects().findIndex((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+
+function zoomAt(x, y, dz) {
+  const i = rectAt(x, y);
+  const rect = panelRects()[i < 0 ? 0 : i];
+  const before = unproject(rect, x, y);
+  state.view.zoom = Math.max(2.5, Math.min(14, state.view.zoom + dz));
+  state.view.cx = before.wx - (x - rect.x - rect.w / 2) / worldPx();
+  state.view.cy = before.wy - (y - rect.y - rect.h / 2) / worldPx();
+  viewChanged();
+}
+let saveTimer;
+function viewChanged() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => store.set('view', state.view), 400);
+  draw();
+}
+
+// ---------------------------------------------------------------- drawing
+let pending = false;
+function draw() {
+  if (pending || !state.view) return;
+  pending = true;
+  requestAnimationFrame(render);
+}
+
+function render() {
+  pending = false;
+  const dpr = window.devicePixelRatio || 1;
+  const { w, h } = size();
+  for (const c of [map.gl.canvas, overlay]) {
+    const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
+    if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+  }
+  const z = state.view.zoom, o = state.opts;
+  const L = map.layers;
+  if (L.counties) L.counties.visible = o.counties && z >= 5;
+  if (L.roads) L.roads.visible = o.roads && z >= 6.5;
+  if (L.interstates) L.interstates.visible = o.roads && z >= 5;
+  map.clear();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  panelRects().forEach((rect, i) => {
+    const panel = state.panels[i];
+    const colors = panel.field ? colorsFor(panel.field.table) : null;
+    map.drawPanel({ x: Math.round(rect.x * dpr), y: Math.round(rect.y * dpr), w: Math.round(rect.w * dpr), h: Math.round(rect.h * dpr) },
+      { cx: state.view.cx, cy: state.view.cy, scale: worldPx() * dpr }, panel.field, colors, o.smooth);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(rect.x, rect.y, rect.w, rect.h); ctx.clip();
+    drawCities(rect);
+    if (o.rings) drawRings(rect, panel);
+    if (o.sites) drawSites(rect);
+    drawLegend(rect, panel, colors);
+    drawCursor(rect, panel, colors);
+    ctx.restore();
+    if (state.nPanels > 1) {
+      ctx.strokeStyle = i === state.active ? '#6cc0f5' : '#555';
+      ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1);
+    }
+  });
+}
+
+function text(str, x, y, color = '#fff', align = 'left') {
+  ctx.textAlign = align;
+  ctx.lineWidth = 3; ctx.strokeStyle = '#000c'; ctx.strokeText(str, x, y);
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
+}
+
+function drawCities(rect) {
+  if (!state.opts.cities) return;
+  const z = state.view.zoom;
+  const minPop = z < 5 ? 1e6 : z < 6 ? 300000 : z < 7 ? 90000 : z < 8 ? 30000 : z < 9 ? 10000 : z < 10 ? 4000 : 1000;
+  const taken = new Set();
+  ctx.font = '11px system-ui, sans-serif';
+  for (const [name, lon, lat, pop] of cities) {
+    if (pop < minPop) break;
+    const [x, y] = project(rect, lon, lat);
+    if (x < rect.x || x > rect.x + rect.w || y < rect.y || y > rect.y + rect.h) continue;
+    const cells = [];
+    for (let cx = Math.floor(x / 40); cx <= Math.floor((x + name.length * 6 + 6) / 40); cx++) cells.push(`${cx},${Math.floor(y / 16)}`);
+    if (cells.some((c) => taken.has(c))) continue;
+    cells.forEach((c) => taken.add(c));
+    ctx.fillStyle = '#ddd'; ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    text(name, x + 4, y + 4, '#ddd');
+  }
+}
+
+function drawSites(rect) {
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  for (const s of sites) {
+    const [x, y] = project(rect, s.lon, s.lat);
+    if (x < rect.x - 20 || x > rect.x + rect.w + 20 || y < rect.y - 20 || y > rect.y + rect.h + 20) continue;
+    const on = s.id === state.site && !state.localFile;
+    ctx.fillStyle = on ? '#ffe14d' : '#39c6ff';
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, on ? 5 : 4, 0, 7); ctx.stroke(); ctx.fill();
+    if (state.view.zoom >= 5.3 || on) text(s.id, x, y - 8, on ? '#ffe14d' : '#9fe0ff', 'center');
+  }
+}
+
+function drawRings(rect, panel) {
+  const c = panel.field ?? sites.find((s) => s.id === state.site);
+  if (!c) return;
+  ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff55'; ctx.font = '10px system-ui, sans-serif';
+  const path = (pts) => {
+    ctx.beginPath();
+    pts.forEach(([lat, lon], i) => { const [x, y] = project(rect, lon, lat); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.stroke();
+  };
+  for (let nm = 30; nm <= 120; nm += 30) {
+    path(Array.from({ length: 121 }, (_, i) => destination(c.lat, c.lon, i * 3, nm * 1852)));
+    const [lat, lon] = destination(c.lat, c.lon, 0, nm * 1852);
+    const [x, y] = project(rect, lon, lat);
+    text(`${nm}`, x, y - 2, '#ccc', 'center');
+  }
+  for (let az = 0; az < 360; az += 30) path([[c.lat, c.lon], destination(c.lat, c.lon, az, 120 * 1852)]);
+}
+
+const UNIT = { REF: 'dBZ', VEL: 'kt', SRV: 'kt', SW: 'kt', ZDR: 'dB', RHO: '', PHI: '°', KDP: '°/km', ROT: '×10⁻³/s', NROT: '', DIV: '×10⁻³/s', TDS: 'CC', HC: '', EET: 'kft', VIL: 'kg/m²', PRECIP: 'in' };
+const unitLabel = (c) => (['RHO', 'TDS', 'HC'].includes(c.kind) ? '' : c.table.units || UNIT[c.kind] || '');
+
+function drawLegend(rect, panel, colors) {
+  const f = panel.field;
+  if (colors) {
+    const bw = Math.min(360, rect.w - 20), x0 = rect.x + (rect.w - bw) / 2, y0 = rect.y + 4;
+    const lut = colors.lut;
+    ctx.fillStyle = '#000'; ctx.fillRect(x0 - 2, y0 - 2, bw + 4, 24);
+    for (let i = 0; i < (colors.kind === 'HC' ? 0 : bw); i++) {
+      const k = Math.min(2047, Math.floor((i / bw) * 2048)) * 4;
+      ctx.fillStyle = `rgba(${lut[k]},${lut[k + 1]},${lut[k + 2]},${lut[k + 3] / 255})`;
+      ctx.fillRect(x0 + i, y0, 1.5, 9);
+    }
+    ctx.font = '10px system-ui, sans-serif';
+    if (colors.kind === 'HC') {
+      const classes = Object.entries(HC_CODES);
+      classes.forEach(([value, abbr], i) => {
+        const k = Math.max(0, Math.min(2047, Math.floor(((+value + 0.5 - colors.min) / (colors.max - colors.min)) * 2048))) * 4;
+        const cw = bw / classes.length;
+        ctx.fillStyle = `rgb(${lut[k]},${lut[k + 1]},${lut[k + 2]})`;
+        ctx.fillRect(x0 + i * cw, y0, cw - 1, 9);
+        text(abbr, x0 + (i + 0.5) * cw, y0 + 19, '#fff', 'center');
+      });
+    } else {
+      const span = colors.max - colors.min;
+      const room = unitLabel(colors) ? ctx.measureText(unitLabel(colors)).width + 14 : 8;
+      const step = colors.table.step || [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100].find((s) => span / s <= 9) || 100;
+      let lastX = -1e9;
+      for (let v = Math.ceil(colors.min / step) * step; v <= colors.max + 1e-6; v += step) {
+        const x = x0 + ((v - colors.min) / span) * bw;
+        if (x - lastX < 24 || x > x0 + bw - room) continue;
+        lastX = x;
+        text(String(+v.toFixed(2)), x, y0 + 19, '#fff', 'center');
+      }
+      text(unitLabel(colors), x0 + bw, y0 + 19, '#aaa', 'right');
+    }
+  }
+  ctx.font = 'bold 12px ui-monospace, monospace';
+  const name = productList().find((p) => p.id === panel.product)?.name ?? panel.product;
+  const x = rect.x + rect.w - 6, y = rect.y + rect.h - 8;
+  if (f) {
+    const t = new Date(f.time).toISOString();
+    const el = f.elev ? `${f.elev.toFixed(1)}° ` : '';
+    const tag = Math.min(rect.w, 320);
+    ctx.fillStyle = '#000b'; ctx.fillRect(x + 6 - tag, y - 28, tag, 36);
+    text(`${f.site || state.site} ${el}${panel.product}  ${t.slice(0, 10)} ${t.slice(11, 19)}Z`, x, y, '#fff', 'right');
+    const age = state.live && !state.localFile ? Math.round((Date.now() - f.time) / 60000) : 0;
+    const sm = f.motion ? ` (storm ${state.opts.stormDir}° ${state.opts.stormSpeed} kt)` : f.storm ? ` (storm ${f.storm.dirFrom.toFixed(0)}° ${f.storm.speedKt.toFixed(0)} kt)` : '';
+    const frames = state.frames.length > 1 && !state.localFile ? `  [${state.frame + 1}/${state.frames.length}]` : '';
+    text(`${name}${sm}${age > 15 ? `  ⚠ ${age} min old` : ''}${frames}`, x, y - 15, age > 15 ? '#ffb74d' : '#ccc', 'right');
+  }
+  if (panel.note) text(panel.note, rect.x + rect.w / 2, rect.y + 46, '#ffd54f', 'center');
+}
+
+// ---------------------------------------------------------------- cursor sampling
+let cursor = null; // {wx, wy} in mercator world units
+const azCache = new WeakMap();
+function sample(field, lat, lon) {
+  const { s, az } = inverse(field.lat, field.lon, lat, lon);
+  const r = slantRange(s, field.elev);
+  const g = Math.round((r - field.firstGate) / field.gateSize);
+  let lut = azCache.get(field);
+  if (!lut) azCache.set(field, (lut = azimuthLookup(field)));
+  const ray = lut[Math.floor(az * 10) % 3600];
+  const value = g >= 0 && g < field.ngates && ray >= 0 ? field.data[ray * field.ngates + g] : null;
+  return { value, az, ground: s, height: beamHeight(r, field.elev) };
+}
+
+function drawCursor(rect, panel, colors) {
+  if (!cursor) return;
+  const x = rect.x + rect.w / 2 + (cursor.wx - state.view.cx) * worldPx();
+  const y = rect.y + rect.h / 2 + (cursor.wy - state.view.cy) * worldPx();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x - 7, y); ctx.lineTo(x + 7, y); ctx.moveTo(x, y - 7); ctx.lineTo(x, y + 7); ctx.stroke();
+  if (!panel.field || !colors) return;
+  const s = sample(panel.field, invY(cursor.wy), invX(cursor.wx));
+  let v = 'no data';
+  if (s.value === RF) v = 'RF';
+  else if (s.value !== null && isValid(s.value)) {
+    const x2 = s.value * colors.factor + colors.offset;
+    v = colors.kind === 'HC' ? HC_LABELS[s.value] ?? String(s.value)
+      : `${x2.toFixed(['RHO', 'TDS', 'ZDR', 'KDP', 'PRECIP', 'NROT'].includes(colors.kind) ? 2 : 1)} ${unitLabel(colors)}`;
+  }
+  ctx.font = 'bold 12px ui-monospace, monospace';
+  const right = x > rect.x + rect.w - 190;
+  const tx = right ? x - 10 : x + 10, align = right ? 'right' : 'left';
+  text(`${panel.product} ${v}`, tx, y - 6, '#fff', align);
+  text(`${s.az.toFixed(0)}° ${(s.ground / 1852).toFixed(1)} nm  ${Math.round((s.height * 3.28084) / 100) * 100} ft ARL`, tx, y + 14, '#ccc', align);
+}
+
+// ---------------------------------------------------------------- UI
+function status(msg, error = false) {
+  $('status').textContent = msg;
+  $('status').classList.toggle('error', error);
+}
+
+function syncProductUi() {
+  const active = state.panels[state.active].product;
+  $('products').replaceChildren(...productList().map((p) => {
+    const b = document.createElement('button');
+    b.textContent = p.id; b.title = p.name; b.dataset.id = p.id;
+    b.classList.toggle('on', p.id === active);
+    b.onclick = () => setProduct(p.id);
+    return b;
+  }));
+}
+
+function syncTiltUi() {
+  let options;
+  if (state.source === 'l3' && !state.localFile) {
+    options = L3_TILTS.map((t) => ({ angle: t.angle, label: t.label }));
+  } else {
+    const key = state.localFile ? state.localFile.key : state.frames[state.frame]?.key;
+    const s = key && summaries.get(key);
+    if (!s) return;
+    options = s.tilts.map((t) => ({ angle: t.angle, label: `${t.angle.toFixed(1)}°`, cuts: t.cuts }));
+  }
+  let sel = 0;
+  options.forEach((t, i) => { if (Math.abs(t.angle - state.angle) < Math.abs(options[sel].angle - state.angle)) sel = i; });
+  $('tilt').replaceChildren(...options.map((t) => new Option(t.label, t.angle)));
+  $('tilt').selectedIndex = sel;
+  const cuts = options[sel].cuts?.[state.panels[state.active].product] ?? [];
+  $('cut').hidden = cuts.length < 2;
+  if (cuts.length >= 2) {
+    $('cut').replaceChildren(new Option('Newest cut', -1), ...cuts.map((t, i) => new Option(`Cut ${i + 1} · ${new Date(t).toISOString().slice(11, 19)}Z`, i)));
+    $('cut').value = state.cut < cuts.length ? state.cut : -1;
+  }
+}
+
+function setAngle(angle) {
+  state.angle = angle; state.cut = -1;
+  syncTiltUi();
+  if (state.source === 'l3' && !state.localFile) loadTimeline(true); else show();
+}
+function stepTilt(d) {
+  const sel = $('tilt');
+  const i = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + d));
+  if (i !== sel.selectedIndex) setAngle(+sel.options[i].value);
+}
+
+function setProduct(id) {
+  state.panels[state.active].product = id;
+  state.panels[state.active].field = null;
+  store.set('products', state.panels.map((p) => p.product));
+  syncProductUi();
+  if (state.source === 'l3' && !state.localFile) loadTimeline(true); else show();
+}
+
+function setSite(id, center = true) {
+  const s = sites.find((x) => x.id === id);
+  if (!s) return;
+  stop();
+  state.site = id; state.localFile = null; state.cut = -1; state.frames = []; state.frame = 0;
+  for (const p of state.panels) { p.field = null; p.note = ''; }
+  $('site').value = id;
+  store.set('site', id);
+  if (center) { state.view.cx = mercX(s.lon); state.view.cy = mercY(s.lat); viewChanged(); }
+  loadTimeline();
+}
+
+function setLive(live) {
+  state.live = live;
+  $('live').classList.toggle('on', live);
+  if (live) $('time').value = '';
+}
+
+function stepFrame(d) {
+  if (!state.frames.length) return;
+  state.frame = (state.frame + d + state.frames.length) % state.frames.length;
+  show();
+}
+
+function stop() {
+  state.playing = false;
+  $('play').textContent = '▶ Loop';
+  $('play').classList.remove('on');
+}
+async function play() {
+  if (state.playing) return stop();
+  if (state.count < 2) { state.count = 5; $('count').value = '5'; await loadTimeline(); }
+  state.playing = true;
+  $('play').textContent = '⏸ Stop';
+  $('play').classList.add('on');
+  // load every frame first so the loop runs smoothly
+  for (const frame of state.frames) {
+    if (!state.playing) return;
+    await Promise.all(visiblePanels().map((p) => fieldFor(p, frame).catch(() => null)));
+  }
+  const tick = async () => {
+    if (!state.playing || state.frames.length < 2) return;
+    state.frame = (state.frame + 1) % state.frames.length;
+    await show();
+    setTimeout(tick, state.frame === state.frames.length - 1 ? 1400 : 450);
+  };
+  tick();
+}
+
+function applyOptions() {
+  for (const el of document.querySelectorAll('[data-opt]')) {
+    if (el.type === 'checkbox') el.checked = state.opts[el.dataset.opt]; else el.value = state.opts[el.dataset.opt];
+  }
+}
+
+async function openFile(file) {
+  stop();
+  try {
+    status(`Reading ${file.name}…`);
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
+    const isL2 = String.fromCharCode(...bytes.subarray(0, 4)).startsWith('AR');
+    let lat, lon;
+    if (isL2) {
+      const key = `local/${file.name}/${file.size}`;
+      files.set(key, Promise.resolve(bytes));
+      state.source = 'l2'; $('source').value = 'l2';
+      for (const p of state.panels) p.product = mapProduct(p.product);
+      const summary = await loadVolume(key);
+      state.localFile = { level2: true, key };
+      ({ lat, lon } = summary.site);
+    } else {
+      const { field } = await engine({ type: 'level3', args: { bytes } });
+      if (!field) throw new Error('That product has no data');
+      const table = field.code === 56 ? 'SRV' : field.kind === 'PRECIPDIFF' ? 'ZDR' : field.kind;
+      Object.assign(field, { table, product: field.kind, site: file.name.slice(0, 24) });
+      state.localFile = { level2: false, field };
+      ({ lat, lon } = field);
+    }
+    state.view.cx = mercX(lon); state.view.cy = mercY(lat); viewChanged();
+    setLive(false);
+    status('');
+    syncProductUi();
+    await show();
+  } catch (e) {
+    status(`${file.name}: ${e.message}`, true);
+  }
+}
+
+async function stormFromRadar() {
+  try {
+    const keys = await latest((t) => listL3(state.site, 'N0S', t), endTime(), 1);
+    if (!keys.length) throw new Error('No N0S product found for this site');
+    const f = await level3Field(keys[0]);
+    state.opts.stormDir = Math.round(f.storm.dirFrom);
+    state.opts.stormSpeed = Math.round(f.storm.speedKt);
+    store.set('opts', state.opts);
+    applyOptions();
+    show();
+  } catch (e) { status(e.message, true); }
+}
+
+// colour table dialog
+function fillColorDialog() {
+  const kind = $('ctKind').value;
+  const src = custom[kind];
+  $('ctText').value = src?.text ?? DEFAULT_TABLES[kind];
+  const isXml = /<color\b/i.test($('ctText').value);
+  $('ctRange').hidden = !isXml;
+  const def = buildLut(parsePal(DEFAULT_TABLES[kind]));
+  $('ctMin').value = src?.min ?? +def.min.toFixed(2);
+  $('ctMax').value = src?.max ?? +def.max.toFixed(2);
+  $('ctError').textContent = '';
+}
+function applyColorText() {
+  const kind = $('ctKind').value;
+  const src = { text: $('ctText').value, min: +$('ctMin').value, max: +$('ctMax').value };
+  try {
+    compiled.set(kind, compile(kind, src));
+    custom[kind] = src;
+    store.set('tables', custom);
+    $('ctError').textContent = '';
+    $('ctRange').hidden = !/<color\b/i.test(src.text);
+    draw();
+  } catch (e) { $('ctError').textContent = e.message; }
+}
+
+function wireUi() {
+  $('site').onchange = (e) => setSite(e.target.value);
+  $('source').onchange = (e) => {
+    stop(); state.localFile = null; state.source = e.target.value; store.set('source', state.source);
+    for (const p of state.panels) { p.product = mapProduct(p.product); p.field = null; p.note = ''; }
+    state.cut = -1; syncProductUi(); syncTiltUi(); loadTimeline();
+  };
+  $('live').onclick = () => { stop(); state.localFile = null; setLive(true); loadTimeline(); };
+  $('time').onchange = (e) => {
+    const t = Date.parse(`${e.target.value}Z`);
+    if (!t) return;
+    stop(); state.localFile = null; state.time = t; setLive(false); e.target.value = new Date(t).toISOString().slice(0, 16); loadTimeline();
+  };
+  $('count').onchange = (e) => { stop(); state.count = +e.target.value; loadTimeline(); };
+  $('prev').onclick = () => { stop(); stepFrame(-1); };
+  $('next').onclick = () => { stop(); stepFrame(1); };
+  $('play').onclick = play;
+  $('panels').value = state.nPanels;
+  $('panels').onchange = (e) => {
+    state.nPanels = +e.target.value; state.active = Math.min(state.active, state.nPanels - 1);
+    store.set('nPanels', state.nPanels); syncProductUi(); draw();
+    if (state.source === 'l3' && !state.localFile) loadTimeline(true); else show();
+  };
+  $('tilt').onchange = (e) => setAngle(+e.target.value);
+  $('tiltUp').onclick = () => stepTilt(1);
+  $('tiltDown').onclick = () => stepTilt(-1);
+  $('cut').onchange = (e) => { state.cut = +e.target.value; show(); };
+  $('btnOptions').onclick = () => { $('options').hidden = !$('options').hidden; };
+  for (const el of document.querySelectorAll('[data-opt]')) {
+    el.onchange = () => {
+      const k = el.dataset.opt;
+      state.opts[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
+      store.set('opts', state.opts);
+      if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings'].includes(k)) draw(); else show();
+    };
+  }
+  $('stormFromRadar').onclick = stormFromRadar;
+  $('btnOpen').onclick = () => $('file').click();
+  $('file').onchange = (e) => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; };
+  stage.ondragover = (e) => e.preventDefault();
+  stage.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]); };
+
+  $('ctKind').replaceChildren(...Object.keys(DEFAULT_TABLES).map((k) => new Option(k === 'REF' ? 'REF (Z)' : k === 'RHO' ? 'CC' : k, k)));
+  $('btnColors').onclick = () => {
+    $('ctKind').value = state.panels[state.active].field?.table ?? 'REF';
+    fillColorDialog(); $('colors').showModal();
+  };
+  $('ctKind').onchange = fillColorDialog;
+  $('ctFile').onchange = async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    $('ctText').value = await f.text();
+    e.target.value = '';
+    applyColorText();
+  };
+  $('ctApply').onclick = applyColorText;
+  $('ctReset').onclick = () => { const k = $('ctKind').value; delete custom[k]; compiled.delete(k); store.set('tables', custom); fillColorDialog(); draw(); };
+  $('ctSave').onclick = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([$('ctText').value], { type: 'text/plain' }));
+    a.download = `${$('ctKind').value}.${/<color\b/i.test($('ctText').value) ? 'cmap' : 'pal'}`;
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+  $('ctClose').onclick = () => $('colors').close();
+
+  window.onkeydown = (e) => {
+    if ($('colors').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.metaKey || e.ctrlKey) return;
+    const list = productList();
+    if (e.key === 'ArrowUp') stepTilt(1);
+    else if (e.key === 'ArrowDown') stepTilt(-1);
+    else if (e.key === 'ArrowLeft') { stop(); stepFrame(-1); }
+    else if (e.key === 'ArrowRight') { stop(); stepFrame(1); }
+    else if (e.key === ' ') play();
+    else if (e.key.toLowerCase() === 'p') { $('panels').value = { 1: 2, 2: 4, 4: 1 }[state.nPanels]; $('panels').onchange({ target: $('panels') }); }
+    else if (e.key >= '1' && e.key <= '9' && list[e.key - 1]) setProduct(list[e.key - 1].id);
+    else return;
+    e.preventDefault();
+  };
+  wirePointer();
+  new ResizeObserver(draw).observe(stage);
+}
+
+function wirePointer() {
+  const pointers = new Map();
+  let moved = 0, pinch = 0;
+  const local = (e) => { const r = overlay.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const setCursor = (x, y) => {
+    const i = rectAt(x, y);
+    cursor = i < 0 ? null : unproject(panelRects()[i], x, y);
+  };
+  overlay.onpointerdown = (e) => {
+    overlay.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, local(e));
+    if (pointers.size === 1) moved = 0; else moved = 99;
+    pinch = 0;
+    $('options').hidden = true;
+  };
+  overlay.onpointermove = (e) => {
+    const [x, y] = local(e);
+    const prev = pointers.get(e.pointerId);
+    if (!prev) { setCursor(x, y); draw(); return; }
+    pointers.set(e.pointerId, [x, y]);
+    if (pointers.size === 1) {
+      moved += Math.abs(x - prev[0]) + Math.abs(y - prev[1]);
+      state.view.cx -= (x - prev[0]) / worldPx();
+      state.view.cy -= (y - prev[1]) / worldPx();
+      setCursor(x, y);
+      viewChanged();
+    } else if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      if (pinch) zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.log2(d / pinch));
+      pinch = d;
+    }
+  };
+  overlay.onpointerup = overlay.onpointercancel = (e) => {
+    const [x, y] = local(e);
+    const wasDown = pointers.delete(e.pointerId);
+    pinch = 0;
+    if (!wasDown || e.type !== 'pointerup' || moved > 6 || pointers.size) return;
+    const i = rectAt(x, y);
+    if (i < 0) return;
+    const rect = panelRects()[i];
+    // click a radar site to switch to it
+    let hit = null, best = e.pointerType === 'touch' ? 22 : 11;
+    if (state.opts.sites) {
+      for (const s of sites) {
+        const [sx, sy] = project(rect, s.lon, s.lat);
+        const d = Math.hypot(sx - x, sy - y);
+        if (d < best) { best = d; hit = s; }
+      }
+    }
+    if (i !== state.active) { state.active = i; syncProductUi(); syncTiltUi(); }
+    if (hit && (hit.id !== state.site || state.localFile)) setSite(hit.id, false);
+    setCursor(x, y);
+    draw();
+  };
+  overlay.onpointerleave = (e) => { if (!pointers.size && e.pointerType === 'mouse') { cursor = null; draw(); } };
+  overlay.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const [x, y] = local(e);
+    zoomAt(x, y, -e.deltaY * (e.deltaMode === 1 ? 0.06 : 0.002));
+  }, { passive: false });
+}
+
+async function loadJson(name) {
+  const res = await fetch(new URL(`../data/${name}`, import.meta.url));
+  if (!res.ok) throw new Error(`Missing data/${name}`);
+  return res.json();
+}
+
+async function init() {
+  sites = await loadJson('sites.json');
+  // shareable links: #site=KTLX&time=2013-05-20T20:16Z&product=Z&panels=4&source=l2&zoom=9&lat=35.3&lon=-97.5
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (q.get('site')) state.site = q.get('site').toUpperCase();
+  if (!sites.some((s) => s.id === state.site)) state.site = 'KPAH';
+  if (q.get('source') === 'l2' || q.get('source') === 'l3') state.source = q.get('source');
+  if (Date.parse(q.get('time'))) { state.time = Date.parse(q.get('time')); setLive(false); $('time').value = new Date(state.time).toISOString().slice(0, 16); }
+  if (+q.get('panels')) state.nPanels = [1, 2, 4].includes(+q.get('panels')) ? +q.get('panels') : 1;
+  if (q.get('product')) state.panels[0].product = q.get('product').toUpperCase();
+  for (const p of state.panels) p.product = mapProduct(p.product);
+  const s = sites.find((x) => x.id === state.site);
+  if (!state.view || q.get('site')) state.view = { cx: mercX(s.lon), cy: mercY(s.lat), zoom: 7.5 };
+  if (q.get('lat') && q.get('lon')) { state.view.cx = mercX(+q.get('lon')); state.view.cy = mercY(+q.get('lat')); }
+  if (+q.get('zoom')) state.view.zoom = +q.get('zoom');
+
+  $('site').replaceChildren(...sites.map((x) => new Option(x.id, x.id)));
+  $('site').value = state.site;
+  $('source').value = state.source;
+  applyOptions();
+  wireUi();
+  syncProductUi();
+  draw();
+
+  // map layers arrive independently of radar data
+  const layer = (file, add) => loadJson(file).then((d) => { add(d); draw(); }).catch((e) => status(e.message, true));
+  const order = () => {
+    const { counties, roads, interstates, states } = map.layers;
+    map.layers = Object.fromEntries(Object.entries({ counties, roads, interstates, states }).filter(([, v]) => v));
+  };
+  layer('counties.json', (d) => { map.addLayer('counties', d, [0.55, 0.5, 0.42, 0.55]); order(); });
+  layer('states.json', (d) => { map.addLayer('states', d, [0.95, 0.95, 0.95, 0.85], true); order(); });
+  layer('roads.json', (d) => {
+    map.addLayer('roads', d.filter((r) => !r.i).map((r) => r.p), [0.55, 0.25, 0.2, 0.6]);
+    map.addLayer('interstates', d.filter((r) => r.i).map((r) => r.p), [0.75, 0.3, 0.2, 0.8]);
+    order();
+  });
+  layer('cities.json', (d) => { cities = d; });
+
+  await loadTimeline();
+  setInterval(() => { if (state.live && !state.playing && !state.localFile && !document.hidden) loadTimeline(true); }, 60000);
+}
+
+window.radarViewer = { state, setSite }; // handy from the browser console
+init().catch((e) => status(e.message, true));

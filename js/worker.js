@@ -1,0 +1,50 @@
+// Holds decoded Level II volumes and computes products off the UI thread.
+import { Level2Volume } from './decode/level2.js';
+import { parseLevel3 } from './decode/level3.js';
+import { computeL2, cutsFor, L2_PRODUCTS } from './products/registry.js';
+import { isValid } from './products/field.js';
+
+const volumes = new Map(); // key -> volume (small LRU)
+const MAX_VOLUMES = 4;
+
+const summary = (vol) => ({
+  icao: vol.icao, time: vol.time, vcp: vol.vcp, site: vol.site,
+  tilts: vol.tilts.map((t) => ({
+    angle: t.angle,
+    cuts: Object.fromEntries(L2_PRODUCTS.map((p) => [p.id, cutsFor(t, p.id).map((s) => s.time)])),
+  })),
+});
+
+const handlers = {
+  addVolume({ key, header, records }) {
+    const vol = new Level2Volume(header);
+    for (const r of records) vol.addRecord(r);
+    vol.finish();
+    if (!vol.site || !vol.tilts.length) throw new Error('No usable radials (only message type 31 volumes, 2008 onward, are supported)');
+    volumes.set(key, vol);
+    while (volumes.size > MAX_VOLUMES) volumes.delete(volumes.keys().next().value);
+    return summary(vol);
+  },
+  compute({ key, tilt, product, cut, opts }) {
+    const vol = volumes.get(key);
+    if (!vol) return { evicted: true };
+    volumes.delete(key); volumes.set(key, vol);
+    return { field: computeL2(vol, tilt, product, cut, opts) };
+  },
+  level3({ bytes }) {
+    const field = parseLevel3(bytes);
+    // legacy (16 level) velocity products are coded in knots
+    if (field && (field.code === 56 || field.code === 27)) {
+      for (let i = 0; i < field.data.length; i++) if (isValid(field.data[i])) field.data[i] *= 0.514444;
+    }
+    return { field };
+  },
+};
+
+self.onmessage = ({ data: { id, type, args } }) => {
+  try {
+    self.postMessage({ id, result: handlers[type](args) });
+  } catch (e) {
+    self.postMessage({ id, error: e.message || String(e) });
+  }
+};

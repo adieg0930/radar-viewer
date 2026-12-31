@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Radar Viewer</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header>
+  <div class="row">
+    <select id="site" title="Radar site"></select>
+    <select id="source" title="Data source"><option value="l2">Level 2</option><option value="l3">Level 3</option></select>
+    <button id="live" class="on" title="Follow the newest data">Live</button>
+    <label class="time" title="Archive time (UTC)">UTC <input id="time" type="datetime-local"></label>
+    <select id="count" title="Loop length"><option value="1">1 frame</option><option value="5">5 frames</option><option value="10">10 frames</option><option value="20">20 frames</option></select>
+    <button id="prev" title="Previous frame (←)">◀</button>
+    <button id="play" title="Loop (space)">▶ Loop</button>
+    <button id="next" title="Next frame (→)">▶</button>
+    <select id="panels" title="Panels (P)"><option value="1">1 panel</option><option value="2">2 panel</option><option value="4">4 panel</option></select>
+    <button id="btnOptions">Options</button>
+    <button id="btnColors">Color tables</button>
+    <button id="btnOpen" title="Open a Level 2 or Level 3 file from this device">Open file</button>
+    <input id="file" type="file" hidden>
+  </div>
+  <div class="row">
+    <div id="products"></div>
+    <span class="sep"></span>
+    <button id="tiltDown" title="Tilt down (↓)">▼</button>
+    <select id="tilt" title="Elevation angle"></select>
+    <button id="tiltUp" title="Tilt up (↑)">▲</button>
+    <select id="cut" title="Repeated (SAILS/MRLE) cuts" hidden></select>
+  </div>
+</header>
+
+<main id="stage">
+  <canvas id="gl"></canvas>
+  <canvas id="overlay"></canvas>
+  <div id="status"></div>
+</main>
+
+<aside id="options" class="drawer" hidden>
+  <h3>Display</h3>
+  <label><input type="checkbox" data-opt="smooth"> Smooth radar</label>
+  <label><input type="checkbox" data-opt="counties"> Counties</label>
+  <label><input type="checkbox" data-opt="roads"> Highways</label>
+  <label><input type="checkbox" data-opt="cities"> Cities</label>
+  <label><input type="checkbox" data-opt="sites"> Radar sites</label>
+  <label><input type="checkbox" data-opt="rings"> Range rings (nm)</label>
+  <h3>Velocity</h3>
+  <label><input type="checkbox" data-opt="dealias"> Dealias V (Level 2)</label>
+  <label>Storm motion from <input type="number" data-opt="stormDir" min="0" max="360" step="5">°</label>
+  <label>at <input type="number" data-opt="stormSpeed" min="0" max="120" step="1"> kt</label>
+  <button id="stormFromRadar">Use radar's storm motion</button>
+  <label>Shear/TDS min dBZ <input type="number" data-opt="minDbz" min="-10" max="60" step="5"></label>
+  <h3>Debris signature</h3>
+  <label>Min dBZ <input type="number" data-opt="tdsDbz" min="20" max="60" step="1"></label>
+  <label>Max CC <input type="number" data-opt="tdsCC" min="0.3" max="0.97" step="0.01"></label>
+  <label>Min shear (10⁻³/s) <input type="number" data-opt="tdsShear" min="1" max="40" step="1"></label>
+  <label>Max beam height (m) <input type="number" data-opt="tdsHeight" min="500" max="8000" step="250"></label>
+</aside>
+
+<dialog id="colors">
+  <h3>Color tables</h3>
+  <p>Upload a GRLevelX <code>.pal</code> or an AWIPS <code>.cmap</code>/<code>.xml</code>, or edit the text and press Apply.</p>
+  <div class="row">
+    <label>Product <select id="ctKind"></select></label>
+    <input id="ctFile" type="file" accept=".pal,.pal3,.cmap,.xml,.txt">
+  </div>
+  <div class="row" id="ctRange" hidden>
+    <label>Colormap min <input id="ctMin" type="number" step="any"></label>
+    <label>max <input id="ctMax" type="number" step="any"></label>
+  </div>
+  <textarea id="ctText" spellcheck="false" rows="14"></textarea>
+  <div id="ctError" class="error"></div>
+  <div class="row">
+    <button id="ctApply">Apply</button>
+    <button id="ctReset">Reset to default</button>
+    <button id="ctSave">Download</button>
+    <button id="ctClose">Close</button>
+  </div>
+</dialog>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -3,6 +3,7 @@ import { mercX, mercY, invX, invY, inverse, destination, slantRange } from './re
 import { splitRecords } from './decode/level2.js';
 import { rpcWorker } from './data/rpc.js';
 import { listL2, listL3, latest, fetchObject, keyTime } from './data/s3.js';
+import { RapidScan } from './data/rapid.js';
 import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
 import { azimuthLookup, beamHeight, isValid, RF } from './products/field.js';
 import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
@@ -36,6 +37,7 @@ const state = {
   frame: 0,
   playing: false,
   localFile: null,
+  rapid: store.get('rapid', true), // live Level 2 tilt by tilt
   ltg: store.get('ltg', []), // loaded lightning layers: [{id, visible}]
   glmMinutes: store.get('glmMinutes', 5),
 };
@@ -114,6 +116,50 @@ function loadVolume(key) {
   });
 }
 
+// ---------------------------------------------------------------- rapid scan
+const isRapidKey = (key) => !!key?.startsWith('rapid:');
+const summaryOf = (key) => (isRapidKey(key) ? rapid.summary : summaries.get(key));
+const rapidActive = () => state.rapid && state.live && state.source === 'l2' && !state.localFile;
+
+const rapid = new RapidScan({
+  engine,
+  async decode(bytes) {
+    const { header, records } = splitRecords(bytes);
+    const out = await Promise.all(records.map((r, i) => (r.compressed
+      ? bzPool[i % bzPool.length]({ bytes: r.data.slice() })
+      : Promise.resolve(r.data.slice()))));
+    return { header, records: out };
+  },
+  onUpdate() {
+    if (!rapidActive() || rapid.site !== state.site) { rapid.stop(); return; }
+    const atEnd = state.frame >= state.frames.length - 1;
+    state.frames = timelineFrames(listing.byProduct.l2 ?? []);
+    state.frame = atEnd ? state.frames.length - 1 : Math.min(state.frame, state.frames.length - 1);
+    if (!state.playing) show(); // a running loop picks it up on its own
+  },
+  onError: (message) => status(message, !!message),
+});
+
+/** Frames for the loop. With rapid scan the newest one is the live composite. */
+function timelineFrames(keys) {
+  const frames = keys.map((key) => ({ key, time: keyTime(key) }));
+  if (!rapidActive() || rapid.site !== state.site || !rapid.summary) return frames;
+  const older = frames.filter((f) => !rapid.scanTime || f.time < rapid.scanTime - 30000);
+  return [...(state.count > 1 ? older.slice(1 - state.count) : []), { key: rapid.key, time: rapid.summary.time }];
+}
+
+// every new tilt makes a new field: drop the one it replaces to spare memory
+const liveFields = new Map(); // product|tilt|cut -> cache id
+function keepNewest(slot, id) {
+  const old = liveFields.get(slot);
+  if (old && old !== id) {
+    const f = fields.get(old);
+    if (f) map.forget(f);
+    fields.delete(old);
+  }
+  liveFields.set(slot, id);
+}
+
 const tdsOpts = () => ({ minDbz: state.opts.tdsDbz, maxCC: state.opts.tdsCC, minShear: state.opts.tdsShear / 1000, maxHeight: state.opts.tdsHeight });
 const computeOpts = () => ({ dealias: state.opts.dealias, stormDir: state.opts.stormDir, stormSpeed: state.opts.stormSpeed, minDbz: state.opts.minDbz, tds: tdsOpts() });
 
@@ -127,18 +173,25 @@ function tiltIndex(summary, product) {
 }
 
 async function level2Field(key, product) {
-  const summary = summaries.get(key) || await loadVolume(key);
+  const live = isRapidKey(key);
+  const summary = live ? rapid.summary : summaries.get(key) || await loadVolume(key);
+  if (!summary) return null;
   const tilt = tiltIndex(summary, product);
   if (tilt < 0) return null;
   const opts = computeOpts();
-  const id = `${key}|${tilt}|${product}|${state.cut}|${JSON.stringify(opts)}`;
+  const { angle, sig } = summary.tilts[tilt];
+  const id = `${key}|${live ? sig : ''}|${tilt}|${product}|${state.cut}|${JSON.stringify(opts)}`;
   let f = fields.get(id);
   if (f) return f;
   return once(id, async () => {
     const ask = () => engine({ type: 'compute', args: { key, tilt, product, cut: state.cut, opts } });
     let r = await ask();
-    if (r.evicted) { await loadVolume(key); r = await ask(); }
-    if (r.field) { r.field.site = summary.icao || state.site; fields.set(id, r.field); }
+    if (r.evicted && !live) { await loadVolume(key); r = await ask(); }
+    if (r.field) {
+      r.field.site = summary.icao || state.site;
+      fields.set(id, r.field);
+      if (live) keepNewest(`${product}|${angle}|${state.cut}`, id);
+    }
     return r.field;
   });
 }
@@ -190,7 +243,7 @@ async function loadTimeline(keepFrame = false) {
   const gen = ++generation;
   const site = state.site, end = endTime(), n = state.count;
   try {
-    status(`Listing ${site}…`);
+    if (!keepFrame) status(`Listing ${site}…`);
     const byProduct = {};
     if (state.source === 'l2') {
       byProduct.l2 = await latest((t) => listL2(site, t), end, n);
@@ -204,8 +257,9 @@ async function loadTimeline(keepFrame = false) {
     listing = { byProduct };
     const main = byProduct.l2 ?? byProduct[state.panels[state.active].product] ?? [];
     const atEnd = state.frame >= state.frames.length - 1;
-    state.frames = main.map((key) => ({ key, time: keyTime(key) }));
+    state.frames = state.source === 'l2' ? timelineFrames(main) : main.map((key) => ({ key, time: keyTime(key) }));
     state.frame = keepFrame && !atEnd ? Math.min(state.frame, state.frames.length - 1) : state.frames.length - 1;
+    if (!rapidActive()) rapid.stop();
     status('');
     if (!state.frames.length) {
       for (const p of state.panels) { p.field = null; p.note = ''; }
@@ -214,6 +268,11 @@ async function loadTimeline(keepFrame = false) {
       return;
     }
     await show();
+    // after the finished volume is on screen, start following the chunk feed
+    if (gen === generation && rapidActive()) {
+      const base = byProduct.l2.at(-1);
+      rapid.start(site, base, keyTime(base), loadVolume);
+    }
   } catch (e) {
     if (gen === generation) status(e.message, true);
   }
@@ -373,7 +432,7 @@ function environmentLines(field, s, lat, lon) {
   const profile = env.id === envId ? env.profile : null;
   if (profile) {
     const at = atHeight(profile, field.alt + s.height);
-    lines.push(at ? [`T ${temp(at.t)}  Td ${temp(at.td)}  Tw ${temp(at.tw)}`, '#9fe8a0'] : ['beam above model profile', '#aaa']);
+    lines.push(at ? [`T ${temp(at.t)}  Tw ${temp(at.tw)}  RH ${Math.round(at.rh)}%`, '#9fe8a0'] : ['beam above model profile', '#aaa']);
   } else {
     lines.push([env.id === envId && env.error ? env.error : 'model: loading…', '#aaa']);
   }
@@ -392,15 +451,16 @@ function environmentLines(field, s, lat, lon) {
     lines.push([`50 dBZ top ${col.atLeast ? '≥' : ''}${kft(col.top + agl)} ${ref}`, '#ffd54f']);
   }
 
-  if (profile) {
+  // the hail check only means something where there is a 50 dBZ echo to compare
+  if (profile && topFt !== null) {
     const z0 = levelOf(profile, 0), zm20 = levelOf(profile, -20), wbz = levelOf(profile, 0, true);
     const ground = (z) => (z === null ? '—' : ((z - profile.elev) * 3.28084 / 1000).toFixed(1));
     lines.push([`0°C ${ground(z0)}  WBZ ${ground(wbz)}  -20°C ${ground(zm20)} kft`, '#ccc']);
     const need = z0 === null ? null : donavon((z0 - profile.elev) * 3.28084);
     if (need === null) lines.push(['1" hail height: melting level off table', '#aaa']);
     else {
-      const met = topFt !== null && topFt >= need;
-      const diff = topFt === null ? '' : `  (${topFt >= need ? '+' : ''}${((topFt - need) / 1000).toFixed(1)})`;
+      const met = topFt >= need;
+      const diff = `  (${met ? '+' : ''}${((topFt - need) / 1000).toFixed(1)})`;
       lines.push([`1" hail needs 50 dBZ to ${(need / 1000).toFixed(1)} kft${diff}`, met ? '#ff6b6b' : '#ccc']);
     }
     lines.push([`model valid ${new Date(profile.valid).toISOString().slice(11, 16)}Z`, '#888']);
@@ -598,7 +658,8 @@ function drawLegend(rect, panel, colors) {
     const age = state.live && !state.localFile ? Math.round((Date.now() - f.time) / 60000) : 0;
     const sm = f.motion ? ` (storm ${state.opts.stormDir}° ${state.opts.stormSpeed} kt)` : f.storm ? ` (storm ${f.storm.dirFrom.toFixed(0)}° ${f.storm.speedKt.toFixed(0)} kt)` : '';
     const frames = state.frames.length > 1 && !state.localFile ? `  [${state.frame + 1}/${state.frames.length}]` : '';
-    text(`${name}${sm}${age > 15 ? `  ⚠ ${age} min old` : ''}${frames}`, x, y - 15, age > 15 ? '#ffb74d' : '#ccc', 'right');
+    const fast = isRapidKey(state.frames[state.frame]?.key) && !state.localFile ? '  · rapid' : '';
+    text(`${name}${sm}${fast}${age > 15 ? `  ⚠ ${age} min old` : ''}${frames}`, x, y - 15, age > 15 ? '#ffb74d' : '#ccc', 'right');
   }
   if (panel.note) text(panel.note, rect.x + rect.w / 2, rect.y + 46, '#ffd54f', 'center');
 }
@@ -673,7 +734,7 @@ function syncTiltUi() {
     options = L3_TILTS.map((t) => ({ angle: t.angle, label: t.label }));
   } else {
     const key = state.localFile ? state.localFile.key : state.frames[state.frame]?.key;
-    const s = key && summaries.get(key);
+    const s = key && summaryOf(key);
     if (!s) return;
     options = s.tilts.map((t) => ({ angle: t.angle, label: `${t.angle.toFixed(1)}°`, cuts: t.cuts }));
   }
@@ -712,6 +773,7 @@ function setSite(id, center = true) {
   const s = sites.find((x) => x.id === id);
   if (!s) return;
   stop();
+  rapid.stop();
   state.site = id; state.localFile = null; state.cut = -1; state.frames = []; state.frame = 0;
   for (const p of state.panels) { p.field = null; p.note = ''; }
   $('site').value = id;
@@ -765,6 +827,7 @@ function applyOptions() {
 
 async function openFile(file) {
   stop();
+  rapid.stop();
   try {
     status(`Reading ${file.name}…`);
     let bytes = new Uint8Array(await file.arrayBuffer());
@@ -843,6 +906,14 @@ function wireUi() {
     state.cut = -1; syncProductUi(); syncTiltUi(); loadTimeline();
   };
   $('live').onclick = () => { stop(); state.localFile = null; setLive(true); loadTimeline(); };
+  $('btnRapid').classList.toggle('on', state.rapid);
+  $('btnRapid').onclick = () => {
+    state.rapid = !state.rapid;
+    store.set('rapid', state.rapid);
+    $('btnRapid').classList.toggle('on', state.rapid);
+    stop(); rapid.stop();
+    loadTimeline();
+  };
   $('time').onchange = (e) => {
     const t = Date.parse(`${e.target.value}Z`);
     if (!t) return;
@@ -1031,7 +1102,12 @@ async function init() {
   layer('cities.json', (d) => { cities = d; });
 
   await loadTimeline();
-  setInterval(() => { if (state.live && !state.playing && !state.localFile && !document.hidden) loadTimeline(true); }, 60000);
+  // Level 3 tilts are separate files, so rapid mode just looks for them more often
+  let tick = 0;
+  setInterval(() => {
+    const due = ++tick % 3 === 0 || (state.rapid && state.source === 'l3');
+    if (due && state.live && !state.playing && !state.localFile && !document.hidden) loadTimeline(true);
+  }, 20000);
   setInterval(() => { if (state.live && !state.playing && !document.hidden && state.ltg.some((l) => l.visible)) updateLightning(); }, 20000);
 }
 

@@ -64,6 +64,7 @@ export class Level2Volume {
     const nBlocks = dv.getUint16(s + 30);
     let sw = this._cur;
     if (!sw || sw.elNum !== elNum || status === 0 || status === 3 || status === 5) {
+      if (sw) sw.done = true;
       sw = this._cur = { elNum, radials: [], time: nexradDate(day, ms), nyquist: 0 };
       this.sweeps.push(sw);
     }
@@ -99,32 +100,70 @@ export class Level2Volume {
       }
     }
     sw.radials.push(rad);
+    if (status === 2 || status === 4) sw.done = true; // end of elevation / volume
   }
 
   /** Sort out per-sweep metadata once all records are in. */
   finish() {
     this._cur = null;
     this.sweeps = this.sweeps.filter((s) => s.radials.length > 30);
-    for (const s of this.sweeps) {
-      const e = s.radials.map((r) => r.elev).sort((a, b) => a - b);
-      s.elev = e[e.length >> 1];
-      s.nyquist = s.radials[s.radials.length >> 1].nyquist;
-      s.moments = [...new Set(s.radials.flatMap((r) => Object.keys(r.moments)))];
-    }
-    // group sweeps into tilts (angles within 0.15 deg are the same tilt)
-    const tilts = [];
-    for (const s of [...this.sweeps].sort((a, b) => a.elev - b.elev)) {
-      let t = tilts[tilts.length - 1];
-      if (!t || s.elev - t.max > 0.15) tilts.push(t = { sweeps: [], min: s.elev, max: s.elev });
-      t.sweeps.push(s); t.max = s.elev;
-    }
-    for (const t of tilts) {
-      t.angle = Math.round(((t.min + t.max) / 2) * 10) / 10;
-      t.sweeps.sort((a, b) => a.time - b.time);
-    }
-    this.tilts = tilts;
+    this.sweeps.forEach(describeSweep);
+    this.tilts = groupTilts(this.sweeps);
+    this.finished = true;
     return this;
   }
+}
+
+function describeSweep(s) {
+  const e = s.radials.map((r) => r.elev).sort((a, b) => a - b);
+  s.elev = e[e.length >> 1];
+  s.nyquist = s.radials[s.radials.length >> 1].nyquist;
+  s.moments = [...new Set(s.radials.flatMap((r) => Object.keys(r.moments)))];
+}
+
+/** Group sweeps into tilts (angles within 0.15 deg are the same tilt). */
+function groupTilts(sweeps) {
+  const tilts = [];
+  for (const s of [...sweeps].sort((a, b) => a.elev - b.elev)) {
+    let t = tilts[tilts.length - 1];
+    if (!t || s.elev - t.max > 0.15) tilts.push(t = { sweeps: [], min: s.elev, max: s.elev });
+    t.sweeps.push(s); t.max = s.elev;
+  }
+  for (const t of tilts) {
+    t.angle = Math.round(((t.min + t.max) / 2) * 10) / 10;
+    t.sweeps.sort((a, b) => a.time - b.time);
+  }
+  return tilts;
+}
+
+/**
+ * Newest data for every tilt out of several scans (oldest first), which may still
+ * be arriving. A sweep is replaced once another scan has a later one of the same
+ * kind (surveillance, Doppler...) at that angle; repeats within one scan are kept.
+ * Returns {volume, used: the parts that contributed}.
+ */
+export function composeVolume(parts) {
+  const kind = (s) => [...s.moments].sort().join();
+  const all = [];
+  parts.forEach((part, order) => {
+    for (const s of part.sweeps) {
+      if (!part.finished && (!s.done || s.radials.length <= 30)) continue;
+      if (s.elev === undefined) describeSweep(s);
+      all.push({ s, part, order, kind: kind(s) });
+    }
+  });
+  const beats = (a, b) => a.part !== b.part && a.kind === b.kind && Math.abs(a.s.elev - b.s.elev) <= 0.2
+    && (a.s.time > b.s.time || (a.s.time === b.s.time && a.order > b.order));
+  const kept = all.filter((x) => !all.some((y) => beats(y, x)));
+  const out = kept.map((x) => x.s);
+  const used = [...new Set(kept.map((x) => x.part))].reverse();
+  const newest = out.reduce((a, b) => (!a || b.time > a.time ? b : a), null);
+  const from = used[0] ?? parts[parts.length - 1];
+  const volume = Object.assign(new Level2Volume(), {
+    icao: from?.icao || '', site: parts.map((p) => p.site).filter(Boolean).pop() ?? null, vcp: from?.vcp ?? 0,
+    time: newest?.time ?? 0, sweeps: out, tilts: groupTilts(out), finished: true,
+  });
+  return { volume, used };
 }
 
 export function parseLevel2(u8, decompress = bunzip2) {

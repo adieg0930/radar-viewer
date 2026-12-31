@@ -120,6 +120,14 @@ export class GLMap {
     this.layers[name] = { vao, count: n / 2, color, thick, visible: true };
   }
 
+  /** Free the textures of a field that will not be drawn again. */
+  forget(field) {
+    const t = this.textures.get(field);
+    if (!t) return;
+    this.gl.deleteTexture(t.data); this.gl.deleteTexture(t.az);
+    this.textures.delete(field);
+  }
+
   texture(unit, internal, width, height, format, type, data) {
     const gl = this.gl, t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + unit);

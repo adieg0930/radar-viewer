@@ -1,17 +1,21 @@
 // Holds decoded Level II volumes and computes products off the UI thread.
-import { Level2Volume } from './decode/level2.js';
+import { Level2Volume, composeVolume } from './decode/level2.js';
 import { parseLevel3 } from './decode/level3.js';
 import { computeL2, cutsFor, echoTop, L2_PRODUCTS } from './products/registry.js';
 import { isValid } from './products/field.js';
 
 const volumes = new Map(); // key -> volume (small LRU)
 const MAX_VOLUMES = 4;
+let live = { key: '', parts: [], volume: null, sig: '' }; // rapid scan
+const isLive = (key) => key.startsWith('rapid:');
+const lookup = (key) => (isLive(key) ? (key === live.key ? live.volume : null) : volumes.get(key));
 
 const summary = (vol) => ({
   icao: vol.icao, time: vol.time, vcp: vol.vcp, site: vol.site,
   tilts: vol.tilts.map((t) => ({
     angle: t.angle,
     cuts: Object.fromEntries(L2_PRODUCTS.map((p) => [p.id, cutsFor(t, p.id).map((s) => s.time)])),
+    sig: t.sweeps.map((s) => s.time).join(), // changes when the tilt gets new data
   })),
 });
 
@@ -26,14 +30,32 @@ const handlers = {
     return summary(vol);
   },
   compute({ key, tilt, product, cut, opts }) {
-    const vol = volumes.get(key);
+    const vol = lookup(key);
     if (!vol) return { evicted: true };
-    volumes.delete(key); volumes.set(key, vol);
+    if (!isLive(key)) { volumes.delete(key); volumes.set(key, vol); }
     return { field: computeL2(vol, tilt, product, cut, opts) };
   },
   column({ key, lat, lon }) {
-    const vol = volumes.get(key);
+    const vol = lookup(key);
     return vol ? { column: echoTop(vol, lat, lon) } : { evicted: true };
+  },
+  liveStart({ key, baseKey }) {
+    const base = volumes.get(baseKey);
+    live = { key, parts: base ? [{ id: baseKey, vol: base }] : [], volume: null, sig: '' };
+    return { hasBase: !!base };
+  },
+  // Returns a new summary when a tilt has been added or replaced, else null.
+  liveAdd({ key, part, header, records }) {
+    if (key !== live.key) return null;
+    let p = live.parts.find((x) => x.id === part);
+    if (!p) live.parts.push(p = { id: part, vol: new Level2Volume(header) });
+    for (const r of records) p.vol.addRecord(r);
+    const { volume, used } = composeVolume(live.parts.map((x) => x.vol));
+    live.parts = live.parts.filter((x) => x === p || used.includes(x.vol));
+    const sig = volume.sweeps.map((s) => s.time).join();
+    if (sig === live.sig || !volume.site || !volume.tilts.length) return null;
+    Object.assign(live, { volume, sig });
+    return summary(volume);
   },
   level3({ bytes }) {
     const field = parseLevel3(bytes);

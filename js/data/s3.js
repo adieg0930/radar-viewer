@@ -2,6 +2,7 @@
 const BUCKETS = {
   l2: 'https://unidata-nexrad-level2.s3.amazonaws.com',
   l3: 'https://unidata-nexrad-level3.s3.amazonaws.com',
+  chunks: 'https://unidata-nexrad-level2-chunks.s3.amazonaws.com',
   mrms: 'https://noaa-mrms-pds.s3.amazonaws.com',
   glm16: 'https://noaa-goes16.s3.amazonaws.com',
   glm17: 'https://noaa-goes17.s3.amazonaws.com',
@@ -36,6 +37,24 @@ export async function listKeys(bucket, prefix) {
     token = /<NextContinuationToken>([^<]+)</.exec(xml)?.[1] ?? '';
   } while (token);
   return keys;
+}
+
+/** "Folders" directly under a prefix. */
+export async function listDirs(bucket, prefix) {
+  const dirs = [];
+  let token = '';
+  do {
+    const q = `?list-type=2&delimiter=%2F&prefix=${encodeURIComponent(prefix)}${token ? `&continuation-token=${encodeURIComponent(token)}` : ''}`;
+    const xml = await (await request(bucket, q)).text();
+    for (const m of xml.matchAll(/<CommonPrefixes><Prefix>([^<]+)<\/Prefix>/g)) dirs.push(m[1]);
+    token = /<NextContinuationToken>([^<]+)</.exec(xml)?.[1] ?? '';
+  } while (token);
+  return dirs;
+}
+
+export async function firstKey(bucket, prefix) {
+  const xml = await (await request(bucket, `?list-type=2&max-keys=1&prefix=${encodeURIComponent(prefix)}`)).text();
+  return /<Key>([^<]+)<\/Key>/.exec(xml)?.[1] ?? null;
 }
 
 export const fetchObject = async (bucket, key) => new Uint8Array(await (await request(bucket, key)).arrayBuffer());

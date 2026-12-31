@@ -6,6 +6,7 @@ import http.server, os, sys, urllib.error, urllib.request
 
 BUCKETS = {'l2': 'https://unidata-nexrad-level2.s3.amazonaws.com/',
            'l3': 'https://unidata-nexrad-level3.s3.amazonaws.com/',
+           'chunks': 'https://unidata-nexrad-level2-chunks.s3.amazonaws.com/',
            'mrms': 'https://noaa-mrms-pds.s3.amazonaws.com/',
            **{f'glm{n}': f'https://noaa-goes{n}.s3.amazonaws.com/' for n in (16, 17, 18, 19)}}
 ROOT = os.path.dirname(os.path.abspath(__file__))

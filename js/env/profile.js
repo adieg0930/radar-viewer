@@ -66,7 +66,7 @@ export function wetBulb(t, td, p) {
   return (lo + hi) / 2;
 }
 
-/** T, Td, Tw at height z (m MSL), or null outside the profile. */
+/** T, Td, Tw and relative humidity at height z (m MSL), or null outside the profile. */
 export function atHeight(profile, z) {
   const L = profile.levels;
   if (z > L[L.length - 1].z) return null;
@@ -76,7 +76,7 @@ export function atHeight(profile, z) {
   const f = Math.max(0, Math.min(1, (z - a.z) / (b.z - a.z)));
   const t = a.t + (b.t - a.t) * f, td = a.td + (b.td - a.td) * f;
   const p = a.p * (b.p / a.p) ** f;
-  return { t, td, p, tw: wetBulb(t, td, p) };
+  return { t, td, p, tw: wetBulb(t, td, p), rh: Math.min(100, (100 * es(td)) / es(t)) };
 }
 
 /** Highest height (m MSL) where the profile cools through `temp`; null if it never is warmer. */

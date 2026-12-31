@@ -24,6 +24,7 @@ run it with `serve.py`, which relays the requests.
 | Panels | 1, 2 or 4 linked panels (key P); click a panel, then pick its product |
 | Loop | choose a frame count, then space bar or Loop (← → steps) |
 | Past events | enter a UTC time |
+| Rapid scan | **Rapid** (on by default): each tilt appears as the radar sends it |
 | Sample | move the cursor (tap on a phone): value, range, beam height, model and hail lines |
 | Lightning | **⚡ Lightning**, check layers; tap a name at the bottom right to hide or show |
 | Your own files | **Open file** or drag a Level II / III file onto the map |
@@ -52,6 +53,15 @@ HHC, EET, VIL, one hour and storm total precipitation.
   within 1.5 km, below 3.5 km. Most thresholds are in Options. A blank panel means
   nothing met them. It is a screening aid, not a confirmation of a tornado.
 
+## Rapid scan
+
+With **Live** and **Rapid** on, Level 2 follows NOAA's real-time chunk feed. Each tilt
+(including SAILS repeats) is replaced as soon as it is complete, so different tilts can
+be a few minutes apart in age; the label shows the time of the one on screen. Until a
+tilt has been rescanned it shows the previous scan. It downloads continuously (roughly
+200 MB an hour, plus a few tens of MB at startup), and pauses when the page is hidden.
+In Level 3 mode, Rapid checks for new products every 20 seconds instead of every minute.
+
 ## Lightning
 
 * **GLM flashes**: GOES East or West flash locations over the last 5, 10 or 15 minutes,
@@ -63,11 +73,12 @@ Both follow the time of the radar frame on screen.
 
 ## Cursor readout
 
-* **T, Td, Tw** at the beam center height over the cursor, from Open-Meteo model data
+* **T, Tw, RH** (relative to water) at the beam center height over the cursor, from Open-Meteo model data
   (nearest hour, sampled every 0.1°). It is a model value, not an observation.
   Tw is computed from the psychrometric equation.
 * **50 dBZ top**: highest 50 dBZ echo in the column, from all Level II tilts,
   interpolated between beams. "≥" means it is still there on the highest beam.
+* Only where there is a 50 dBZ echo, the two items below are added.
 * **0°C, wet bulb zero and -20°C heights**, above the model's ground level.
 * **1" hail**: the 50 dBZ height needed for 1 inch hail, from the Donavon (2010) table
   by melting level, as reproduced in the NWS Corpus Christi
@@ -85,8 +96,8 @@ Each product keeps its own table in your browser.
 
 ## Limits
 
-* Level II volumes appear once the whole volume is finished, so "live" runs several
-  minutes behind. Level III arrives sooner. (The real-time chunk feed is not used.)
+* With Rapid off, Level II volumes appear only once the whole volume is finished, so
+  "live" runs several minutes behind.
 * Level II files must be message type 31 (2008 onward).
 * WSR-88D sites only; no TDWR.
 * For situational awareness and study. Use official systems for warning decisions.
@@ -111,6 +122,8 @@ and give it a table in `js/color/defaults.js`.
     python3 tests/compare_metpy.py <level2 or level3 files>
     python3 tests/compare_dealias.py <level2 file>
     python3 tests/browser.py <MetPy staticdata dir> <screenshot dir>
+    node tests/rapid.mjs <directory of real-time chunk files>
+    python3 tests/browser_rapid.py <directory of real-time chunk files> <screenshot dir>
     node tests/lightning.mjs <GLM .nc file> [<MRMS .grib2.gz file>]
     python3 tests/browser_lightning.py <MetPy staticdata dir> <GLM .nc file> <screenshot dir>
 

@@ -10,6 +10,7 @@ import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
 import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/layers.js';
 import { fetchProfile, atHeight, levelOf, donavon } from './env/profile.js';
 import { DEFAULT_TABLES, HC_LABELS, HC_CODES } from './color/defaults.js';
+import { measure, intensityOdds } from './tools/couplet.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -540,6 +541,7 @@ function render() {
     drawCities(rect);
     if (o.rings) drawRings(rect, panel);
     if (o.sites) drawSites(rect);
+    drawCouplet(rect);
     drawLegend(rect, panel, colors);
     drawCursor(rect, panel, colors, i);
     ctx.restore();
@@ -548,6 +550,7 @@ function render() {
       ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, rect.w - 1, rect.h - 1);
     }
   });
+  syncCouplet();
 }
 
 function text(str, x, y, color = '#fff', align = 'left') {
@@ -684,6 +687,7 @@ function drawCursor(rect, panel, colors, index) {
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(x - 7, y); ctx.lineTo(x + 7, y); ctx.moveTo(x, y - 7); ctx.lineTo(x, y + 7); ctx.stroke();
   if (!panel.field || !colors) return;
+  if (!$('couplet').hidden && markerAt(x, y, 60)) return; // the couplet box has this spot
   const lat = invY(cursor.wy), lon = invX(cursor.wx);
   const s = sample(panel.field, lat, lon);
   let v = 'no data';
@@ -708,6 +712,97 @@ function drawCursor(rect, panel, colors, index) {
   bx = Math.max(rect.x + 2, bx); by = Math.max(rect.y + 2, by);
   ctx.fillStyle = '#000c'; ctx.fillRect(bx, by, bw, bh);
   lines.forEach(([t, color], i) => text(t, bx + 5, by + 14 + i * lh, color));
+}
+
+// ---------------------------------------------------------------- couplet readout
+// Right click (long press on touch) sets point A, then point B; a third starts over.
+const couplet = { a: null, b: null, panel: 0 };
+let coupletHtml = '';
+
+function clearCouplet() {
+  couplet.a = couplet.b = null;
+  draw();
+}
+
+function placeCouplet(x, y) {
+  const i = rectAt(x, y);
+  if (i < 0) return;
+  const { lat, lon } = unproject(panelRects()[i], x, y);
+  if (!couplet.a || couplet.b || couplet.panel !== i) Object.assign(couplet, { a: { lat, lon }, b: null, panel: i });
+  else couplet.b = { lat, lon };
+  if (i !== state.active) { state.active = i; syncProductUi(); syncTiltUi(); }
+  draw();
+}
+
+/** Which marker (if any) is under the pointer, so it can be dragged. */
+function markerAt(x, y, reach) {
+  const i = rectAt(x, y);
+  if (i < 0) return null;
+  const rect = panelRects()[i];
+  let hit = null, best = reach;
+  for (const name of ['a', 'b']) {
+    if (!couplet[name]) continue;
+    const [px, py] = project(rect, couplet[name].lon, couplet[name].lat);
+    const d = Math.hypot(px - x, py - y);
+    if (d < best) { best = d; hit = name; }
+  }
+  return hit;
+}
+
+function drawCouplet(rect) {
+  ctx.font = 'bold 13px ui-monospace, monospace';
+  for (const [name, color] of [['a', '#35d0e8'], ['b', '#ff8a3d']]) {
+    if (!couplet[name]) continue;
+    const [x, y] = project(rect, couplet[name].lon, couplet[name].lat);
+    ctx.lineWidth = 3; ctx.strokeStyle = '#fff'; ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); ctx.stroke();
+    text(name.toUpperCase(), x + 9, y + 5);
+  }
+}
+
+function coupletBody(field) {
+  if (!couplet.b) return '<p>A set. Right-click (long-press) again for B.</p>';
+  const points = [couplet.a, couplet.b].map((p) => ({ ...p, ...sample(field, p.lat, p.lon) }));
+  if (points.some((p) => p.value === null || !isValid(p.value))) {
+    return `<p>No velocity at point ${points[0].value === null || !isValid(points[0].value) ? 'A' : 'B'}. Drag it onto data.</p>`;
+  }
+  const m = measure(field, field.elev, ...points);
+  const odds = intensityOdds(m.vrot);
+  const kt = (v) => `${v.toFixed(1)} kt`;
+  const cell = (label, value) => `<div><span>${label}</span> ${value}</div>`;
+  const pct = (v) => `${v > 0 && v < 1 ? '<1' : Math.round(v)}%`;
+  return `${cell('A/B Vel', `${m.va.toFixed(1)} / ${kt(m.vb)}${field.nyquist ? ` (Nyq ${kt(field.nyquist * 1.943844)})` : ''}`)}
+    ${cell('Beam', `${Math.round(m.height * 3.28084).toLocaleString('en-US')} ft ARL`)}
+    <div class="grid">${cell('Inbound', kt(m.inbound))}${cell('Outbound', kt(m.outbound))}
+    ${cell('\u0394V', kt(m.dv))}${cell('Diameter', `${m.diameter.toFixed(2)} nm`)}
+    ${cell('Shear', m.shear === null ? '\u2014' : `${m.shear.toFixed(1)} \u00d710\u207b\u00b3s\u207b\u00b9`)}${cell('Vrot', kt(m.vrot))}</div>
+    <div class="odds"><div><b>EF2+</b>${odds ? pct(odds.ef2) : '\u2014'}</div><div><b>EF4+</b>${odds ? pct(odds.ef4) : '\u2014'}</div></div>
+    <p>Only if a tornado is occurring. ${odds ? `SPC data, Vrot ${odds.bin} kt.` : 'Vrot is above the SPC table.'}</p>
+    ${m.warnings.length ? `<p class="warn">\u26a0 ${m.warnings.join('; ')}</p>` : ''}`;
+}
+
+/** Keep the readout box in step with the frame and view on screen. */
+function syncCouplet() {
+  const box = $('couplet');
+  const field = state.panels[couplet.panel]?.field;
+  const show = !!couplet.a && couplet.panel < state.nPanels && !!field && ['VEL', 'SRV'].includes(field.table);
+  box.hidden = !show;
+  if (!show) return;
+  const html = coupletBody(field);
+  if (html !== coupletHtml) $('coupletBody').innerHTML = coupletHtml = html;
+  // beside the points when there is room, otherwise on the far half of the map
+  const rect = panelRects()[couplet.panel];
+  const pts = [couplet.a, couplet.b].filter(Boolean).map((p) => project(rect, p.lon, p.lat));
+  const { w, h } = size(), bw = box.offsetWidth, bh = box.offsetHeight;
+  const right = Math.max(...pts.map((p) => p[0])) + 30, left = Math.min(...pts.map((p) => p[0])) - 30 - bw;
+  const midY = pts.reduce((n, p) => n + p[1], 0) / pts.length;
+  const clamp = (v, max) => Math.max(4, Math.min(v, max - 4));
+  let x, y;
+  if (right + bw <= w - 4) [x, y] = [right, clamp(midY - 30, h - bh)];
+  else if (left >= 4) [x, y] = [left, clamp(midY - 30, h - bh)];
+  else [x, y] = [clamp((w - bw) / 2, w - bw), midY > h / 2 ? 34 : clamp(h - bh - 48, h - bh)];
+  box.style.left = `${x}px`;
+  box.style.top = `${y}px`;
 }
 
 // ---------------------------------------------------------------- UI
@@ -773,6 +868,7 @@ function setSite(id, center = true) {
   if (!s) return;
   stop();
   rapid.stop();
+  couplet.a = couplet.b = null;
   state.site = id; state.localFile = null; state.cut = -1; state.frames = []; state.frame = 0;
   for (const p of state.panels) { p.field = null; p.note = ''; }
   $('site').value = id;
@@ -827,6 +923,7 @@ function applyOptions() {
 async function openFile(file) {
   stop();
   rapid.stop();
+  couplet.a = couplet.b = null;
   try {
     status(`Reading ${file.name}…`);
     let bytes = new Uint8Array(await file.arrayBuffer());
@@ -981,11 +1078,13 @@ function wireUi() {
     else if (e.key === 'ArrowLeft') { stop(); stepFrame(-1); }
     else if (e.key === 'ArrowRight') { stop(); stepFrame(1); }
     else if (e.key === ' ') play();
+    else if (e.key === 'Escape') clearCouplet();
     else if (e.key.toLowerCase() === 'p') { $('panels').value = { 1: 2, 2: 4, 4: 1 }[state.nPanels]; $('panels').onchange({ target: $('panels') }); }
     else if (e.key >= '1' && e.key <= '9' && list[e.key - 1]) setProduct(list[e.key - 1].id);
     else return;
     e.preventDefault();
   };
+  $('coupletClear').onclick = clearCouplet;
   wirePointer();
   new ResizeObserver(draw).observe(stage);
 }
@@ -999,11 +1098,31 @@ function wirePointer() {
     cursor = i < 0 ? null : { ...unproject(panelRects()[i], x, y), panel: i };
     queueReadout();
   };
+  let dragging = null, pressTimer, lastPointer = 'mouse';
+  const endPress = () => clearTimeout(pressTimer);
+  overlay.oncontextmenu = (e) => {
+    e.preventDefault();
+    // touch screens use the long press timer below (some also send this event)
+    if (lastPointer !== 'touch') placeCouplet(...local(e));
+  };
   overlay.onpointerdown = (e) => {
+    lastPointer = e.pointerType;
+    if (e.button !== 0 || (e.ctrlKey && e.pointerType === 'mouse')) return; // right click
     overlay.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId, local(e));
+    const at = local(e);
+    pointers.set(e.pointerId, at);
     if (pointers.size === 1) moved = 0; else moved = 99;
     pinch = 0;
+    endPress();
+    dragging = pointers.size === 1 ? markerAt(...at, e.pointerType === 'touch' ? 24 : 10) : null;
+    if (e.pointerType === 'touch' && pointers.size === 1) {
+      pressTimer = setTimeout(() => {
+        if (moved > 8 || pointers.size !== 1) return;
+        dragging = null;
+        moved = 99; // so lifting the finger is not also a tap
+        placeCouplet(...at);
+      }, 500);
+    }
     $('options').hidden = true;
     $('lightning').hidden = true;
   };
@@ -1012,8 +1131,19 @@ function wirePointer() {
     const prev = pointers.get(e.pointerId);
     if (!prev) { setCursor(x, y); draw(); return; }
     pointers.set(e.pointerId, [x, y]);
-    if (pointers.size === 1) {
+    if (pointers.size > 1 || moved > 8) endPress();
+    if (pointers.size === 1 && dragging) {
       moved += Math.abs(x - prev[0]) + Math.abs(y - prev[1]);
+      // small jitter must not nudge a point, nor cancel a long press
+      if (moved <= (e.pointerType === 'touch' ? 8 : 2)) return;
+      endPress();
+      const { lat, lon } = unproject(panelRects()[couplet.panel], x, y);
+      if (rectAt(x, y) === couplet.panel) couplet[dragging] = { lat, lon };
+      setCursor(x, y);
+      draw();
+    } else if (pointers.size === 1) {
+      moved += Math.abs(x - prev[0]) + Math.abs(y - prev[1]);
+      if (moved > 8) endPress();
       state.view.cx -= (x - prev[0]) / worldPx();
       state.view.cy -= (y - prev[1]) / worldPx();
       setCursor(x, y);
@@ -1029,6 +1159,8 @@ function wirePointer() {
     const [x, y] = local(e);
     const wasDown = pointers.delete(e.pointerId);
     pinch = 0;
+    endPress();
+    dragging = null;
     if (!wasDown || e.type !== 'pointerup' || moved > 6 || pointers.size) return;
     const i = rectAt(x, y);
     if (i < 0) return;

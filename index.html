@@ -40,6 +40,10 @@
   <canvas id="overlay"></canvas>
   <div id="status"></div>
   <div id="legend"></div>
+  <section id="couplet" hidden>
+    <header><h3>Couplet Readout</h3><button id="coupletClear" title="Clear (Esc)">Clear ✕</button></header>
+    <div id="coupletBody"></div>
+  </section>
 <aside id="lightning" class="drawer" hidden>
   <h3>Lightning</h3>
   <div id="ltgList"></div>
@@ -119,6 +123,7 @@
       'js/products/registry.js',
       'js/render/geo.js',
       'js/render/gl.js',
+      'js/tools/couplet.js',
       'js/vendor/jsfive.js',
       'js/worker.js',
     ];

@@ -34,3 +34,16 @@ dialog input[type="number"] { width: 80px; }
 #legend button { font: bold 12px ui-monospace, monospace; background: #000d; border-color: #777; color: #ffe14d; padding: 3px 8px; }
 #legend button.off { color: #777; text-decoration: line-through; }
 .hint { color: #aaa; font-size: 12px; }
+#overlay { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#couplet { position: absolute; z-index: 1; width: max-content; max-width: min(360px, calc(100% - 8px)); background: #101218f2; border: 1px solid #6cc0f5; border-radius: 6px; padding: 6px 9px; font: bold 12px/1.5 ui-monospace, monospace; color: #eee; }
+#couplet[hidden] { display: none; }
+#couplet header { display: flex; justify-content: space-between; align-items: center; gap: 14px; background: none; border: 0; border-bottom: 1px solid #555; padding: 0 0 4px; margin-bottom: 4px; }
+#couplet h3 { margin: 0; color: #8fdcff; }
+#couplet header button { padding: 2px 8px; }
+#couplet span { color: #aab; }
+#couplet .grid { display: grid; grid-template-columns: auto auto; column-gap: 14px; }
+#couplet .odds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; text-align: center; }
+#couplet .odds div { border: 1px solid #56708a; background: #24303e; border-radius: 3px; padding: 2px; }
+#couplet .odds b { display: block; }
+#couplet p { margin: 4px 0 0; font-weight: normal; color: #999; max-width: 300px; }
+#couplet p.warn { color: #ffb74d; }

@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>radar status check</title>
 <body style="font:13px monospace;white-space:pre-wrap;background:#111;color:#ddd">
 <script type="module">
-// Reads the status messages of live radars: ?sites=KPAH,KLOT&back=N (whole volumes to scan per site)
+// Reads the status messages of live radars: ?sites=KPAH,KLOT&back=N (whole volumes to scan per site)&codes=1 (only messages with alarm codes)
 import { newestVolume, volumeChunks, prevVolume } from '../js/data/chunks.js';
 import { fetchObject } from '../js/data/s3.js';
 import { splitRecords } from '../js/decode/level2.js';
@@ -27,7 +27,7 @@ for (const site of sites) {
       const all = { status: [], performance: null, vcp: null, radial: null };
       for (const c of list) await read(c, all);
       say(`   volume ${id}: ${list.length} chunks, ${all.status.length} status msgs, last radial cut ${all.radial?.cut} ${all.radial?.elev.toFixed(2)} az ${all.radial?.az.toFixed(0)} at ${all.radial && hm(all.radial.time)}`);
-      for (const s of all.status) say(`      ${short(s)}`);
+      for (const s of all.status) if (!q.get('codes') || s.alarms.length) say(`      ${short(s)}`);
       id = prevVolume(id);
     }
   } catch (e) { say(`${site} ERROR ${e.message}`); }

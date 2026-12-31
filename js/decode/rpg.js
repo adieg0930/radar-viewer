@@ -1,0 +1,124 @@
+// The radar's own housekeeping messages carried in Level II: RDA status (type 2),
+// performance/maintenance (type 3) and the volume coverage pattern (type 5).
+// Layouts from ICD 2620002, as laid out in github.com/danielway/nexrad (MIT).
+import { nexradDate } from './level2.js';
+import { ALARMS } from './alarms.js';
+
+const flags = (v, names) => names.filter(([bit]) => v & bit).map(([, name]) => name);
+const one = (v, names) => flags(v, names).join(', ') || '—';
+const BAMS = 360 / 65536;
+const angle = (raw) => { const a = raw * BAMS; return a > 180 ? a - 360 : a; };
+
+export function parseStatus(dv) {
+  if (dv.byteLength < 80) return null;
+  const u = (o) => dv.getUint16(o), s = (o) => dv.getInt16(o);
+  const power = u(6), vcp = s(14), alarms = [];
+  for (let o = 52; o < 80; o += 2) {
+    const raw = u(o), code = raw & 0x7fff;
+    if (!code) continue;
+    const [severity, device, text] = ALARMS[code] ?? ['', '', `Alarm code ${code}`];
+    alarms.push({ code, cleared: !!(raw & 0x8000), severity, device, text });
+  }
+  return {
+    state: one(u(0), [[2, 'Start-up'], [4, 'Standby'], [8, 'Restart'], [16, 'Operate']]),
+    operability: one(u(2), [[2, 'On-line'], [4, 'Maintenance required'], [8, 'Maintenance mandatory'],
+      [16, 'Commanded shut down'], [32, 'Inoperable']]),
+    level: u(2) & 48 ? 3 : u(2) & 8 ? 2 : u(2) & 4 ? 1 : 0, // how bad
+    control: one(u(4), [[2, 'Local only'], [4, 'RPG (remote) only'], [8, 'Local or remote']]),
+    onGenerator: !!(power & 1),
+    utility: !!(power & 2),
+    generatorOn: !!(power & 4),
+    txPower: u(8), // average watts
+    calibH: s(10) / 100,
+    calibV: s(44) / 100,
+    vcp: Math.abs(vcp),
+    vcpLocal: vcp < 0,
+    build: u(18) / 100 > 2 ? u(18) / 100 : u(18) / 10,
+    mode: one(u(20), [[2, 'Test'], [4, 'Operational'], [8, 'Maintenance']]),
+    superRes: one(u(22), [[2, 'Enabled'], [4, 'Disabled']]),
+    cmd: !!(u(24) & 1),
+    avset: one(u(26), [[2, 'Enabled'], [4, 'Disabled']]),
+    summary: flags(u(28), [[2, 'Tower/utilities'], [4, 'Pedestal'], [8, 'Transmitter'], [16, 'Receiver'],
+      [32, 'RDA control'], [64, 'Communication'], [128, 'Signal processor']]),
+    perfCheck: u(50) & 2 ? 'In progress' : u(50) & 1 ? 'Pending' : '',
+    alarms,
+  };
+}
+
+export function parsePerformance(dv) {
+  if (dv.byteLength < 960) return null; // older builds used another layout
+  const u = (o) => dv.getUint16(o), f = (o) => dv.getFloat32(o);
+  return {
+    route: ['Normal', 'Backup in use', 'Down', 'Backup commanded down', 'Not installed'][u(22)] ?? '—',
+    transmitter: ['Ready', 'Alarm', 'Maintenance', 'Recycle', 'Preheat'][u(404)] ?? '—',
+    peakPower: f(416), peakPowerH: f(412), peakPowerV: f(420), // kW
+    recycles: dv.getUint32(432),
+    onGenerator: u(468) === 1,
+    generatorAuto: u(472) === 1,
+    radomeHatchOpen: u(514) === 0,
+    shelterTemp: f(520), outsideTemp: f(524), transmitterTemp: f(528), generatorTemp: f(536), radomeTemp: f(540), // °C
+    fuel: u(564), // percent
+    noiseH: f(708), noiseV: f(720), // K
+    zdrOffset: f(800),
+    checkTime: dv.getUint32(936) * 1000,
+  };
+}
+
+export function parseVcp(dv) {
+  if (dv.byteLength < 22 || dv.getUint16(2) !== 2) return null;
+  const number = dv.getUint16(4), count = dv.getUint16(6), extra = dv.getUint16(18);
+  if (!count || dv.byteLength < 22 + 46 * count) return null;
+  const cuts = [];
+  for (let i = 0; i < count; i++) {
+    const o = 22 + 46 * i, sup = dv.getUint16(o + 28);
+    cuts.push({
+      angle: angle(dv.getUint16(o)),
+      wave: ['—', 'CS', 'CD', 'CD', 'Batch', 'SPP'][dv.getUint8(o + 3)] ?? '—',
+      sails: !!(sup & 1), mrle: !!(sup & 16), mpda: !!(sup & 512), base: !!(sup & 1024),
+    });
+  }
+  return {
+    number, cuts,
+    sails: extra & 1 ? (extra >> 1) & 7 : 0,
+    mrle: extra & 16 ? (extra >> 5) & 7 : 0,
+  };
+}
+
+const PARSERS = { 2: parseStatus, 3: parsePerformance, 5: parseVcp };
+
+/**
+ * Read decompressed Level II records, adding what they hold to `into`:
+ * status messages in time order, the latest performance data and VCP, and the
+ * newest radial seen (which shows where the antenna is).
+ */
+export function readRpg(records, into = { status: [], performance: null, vcp: null, radial: null }) {
+  for (const u8 of records) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let pos = 0;
+    while (pos + 28 <= u8.length) {
+      const size = dv.getUint16(pos + 12), type = u8[pos + 15];
+      if (type === 31 && size) {
+        const s = pos + 28;
+        if (s + 28 <= u8.length) {
+          const time = nexradDate(dv.getUint16(s + 8), dv.getUint32(s + 4));
+          if (!into.radial || time >= into.radial.time) {
+            into.radial = { time, az: dv.getFloat32(s + 12), status: u8[s + 21], cut: u8[s + 22], elev: dv.getFloat32(s + 24) };
+          }
+        }
+        pos += 12 + size * 2;
+        continue;
+      }
+      const length = size * 2 - 16;
+      if (PARSERS[type] && length > 0 && pos + 28 + length <= u8.length) {
+        const msg = PARSERS[type](new DataView(u8.buffer, u8.byteOffset + pos + 28, length));
+        const time = nexradDate(dv.getUint16(pos + 18), dv.getUint32(pos + 20));
+        if (msg && type === 2) into.status.push({ time, ...msg });
+        else if (msg && type === 3) into.performance = { time, ...msg };
+        else if (msg) into.vcp = msg;
+      }
+      pos += 2432;
+    }
+  }
+  into.status.sort((a, b) => a.time - b.time);
+  return into;
+}

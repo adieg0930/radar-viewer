@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>radar status check</title>
+<body style="font:13px monospace;white-space:pre-wrap;background:#111;color:#ddd">
+<script type="module">
+// Reads the status messages of live radars: ?sites=KPAH,KLOT&back=N (whole volumes to scan per site)
+import { newestVolume, volumeChunks, prevVolume } from '../js/data/chunks.js';
+import { fetchObject } from '../js/data/s3.js';
+import { splitRecords } from '../js/decode/level2.js';
+import { bunzip2 } from '../js/decode/bzip2.js';
+import { readRpg } from '../js/decode/rpg.js';
+const q = new URLSearchParams(location.search);
+const sites = (q.get('sites') || 'KPAH').split(','), back = Number(q.get('back') || 0);
+const say = (s) => document.body.append(s + '\n');
+const read = async (c, into) => readRpg(splitRecords(await fetchObject('chunks', c.key)).records
+  .map((r) => (r.compressed ? bunzip2(r.data.slice()) : r.data.slice())), into);
+const hm = (t) => new Date(t).toISOString().slice(11, 19);
+const short = (s) => `${hm(s.time)} ${s.state}/${s.operability} vcp${s.vcp} build ${s.build} [${s.summary}] ${s.alarms.map((a) => `${a.code}${a.cleared ? ' cleared' : ''} ${a.text}`).join('; ')}`;
+for (const site of sites) {
+  try {
+    const now = await newestVolume(site);
+    const chunks = await volumeChunks(site, now.id);
+    const got = await read(chunks[0]);
+    say(`${site} vol ${now.id} ${hm(now.time)} age ${Math.round((Date.now() - now.time) / 60000)}m S=${chunks[0].type} ${got.status.map(short).join(' | ')}`);
+    say(`   perf ${got.performance ? `pk ${got.performance.peakPower.toFixed(0)} shelter ${got.performance.shelterTemp.toFixed(1)} fuel ${got.performance.fuel} tx ${got.performance.transmitter} route ${got.performance.route}` : 'none'}; vcp ${got.vcp ? `${got.vcp.number} ${got.vcp.cuts.length} cuts sails ${got.vcp.sails}` : 'none'}`);
+    let id = now.id;
+    for (let v = 0; v < back; v++) {
+      const list = v ? await volumeChunks(site, id) : chunks;
+      const all = { status: [], performance: null, vcp: null, radial: null };
+      for (const c of list) await read(c, all);
+      say(`   volume ${id}: ${list.length} chunks, ${all.status.length} status msgs, last radial cut ${all.radial?.cut} ${all.radial?.elev.toFixed(2)} az ${all.radial?.az.toFixed(0)} at ${all.radial && hm(all.radial.time)}`);
+      for (const s of all.status) say(`      ${short(s)}`);
+      id = prevVolume(id);
+    }
+  } catch (e) { say(`${site} ERROR ${e.message}`); }
+}
+say('DONE');
+</script>

@@ -148,6 +148,11 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
       lines.push(state.tab === 'CELL' ? 'No storm cells in this volume.'
         : current.mesos ? 'No mesocyclones in this volume.' : 'No mesocyclone product for this volume.');
     } else if (!current && !state.busy) lines.push(state.result ? 'No storm data within 30 minutes of this time.' : '');
+    // weak rotation shows in the CELL table but not in the radar's meso product
+    if (state.tab === 'MESO' && current) {
+      const weak = current.cells.filter((c) => c.mdaSR !== null && c.mdaSR < 5 && !list.some((m) => m.strmID === c.ident));
+      if (weak.length) lines.push(`Not in the radar’s meso product (it usually lists rank 5+ only): ${weak.map((c) => `${c.ident} mdaSR ${c.mdaSR}`).join(', ')}`);
+    }
     if (state.tab === 'CELL' && list.some((r) => r.vilOnly)) lines.push('* from VIL only (west of 85°W or no model data)');
     lines.push(...problems);
     note.textContent = lines.filter(Boolean).join(' · ');

@@ -200,6 +200,17 @@ quick collapse can be missed, and velocity across the beam is not seen at all.
 
 The first use reads up to four volumes (tens of MB), then one for each new scan.
 
+## Radar status
+
+The **Status** button opens a read-only panel built from the radar's own Level 2
+messages: state and operability, the antenna's cut, angle and azimuth, the VCP
+with its SAILS/MRLE cuts, alarm groups, transmitter and receiver readings, and
+site temperatures and generator fuel. Live, it follows the real-time feed; in
+the archive it shows the volume on screen. The radar sends the wording of an
+alarm only when the alarm starts or clears, so usually only its group
+(pedestal, receiver, ...) is known. Office-side items such as console messages
+and load shedding are not public and are not shown.
+
 ## Color tables
 
 **Color tables** accepts GRLevelX `.pal` files (`Color`, `Color4`, `SolidColor`, `RF`,

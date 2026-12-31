@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Radar Viewer</title>
-<link rel="stylesheet" href="css/style.css?v=2">
+<link rel="stylesheet" href="css/style.css?v=3">
 </head>
 <body>
 <header>
@@ -27,6 +27,7 @@
     <button id="btnAlerts" title="Watches, warnings, advisories and flood products">⚠ Warnings</button>
     <button id="btnMetar" title="Surface observations; tap a station for its report">METAR</button>
     <button id="btnScan" title="SCAN storm cell and mesocyclone tables">SCAN</button>
+    <button id="btnStatus" title="Radar status: antenna, VCP, alarms and equipment">Status</button>
     <button id="btnInflow" hidden title="Arrow from the heavy rain (KDP) to the big drops (ZDR) in each storm">Inflow</button>
     <button id="btnPulse" hidden title="ZDR column depth of each storm and how it is changing">Updraft</button>
     <button id="btnCollapse" hidden title="Falling storm cores, mid-level convergence and spreading wind at the ground">Collapse</button>
@@ -69,6 +70,10 @@
   <p class="hint">They follow the time on screen. Solid lines are warning polygons; shaded outlines are county or zone products. Tap inside one for details. Data: Iowa Environmental Mesonet; for decisions that matter, check weather.gov.</p>
 </aside>
 
+<aside id="rpg" class="drawer" hidden>
+  <header><h3>Radar status</h3><button id="rpgClose" title="Close">Close ✕</button></header>
+  <div id="rpgBody"></div>
+</aside>
 <aside id="options" class="drawer" hidden>
   <h3>Display</h3>
   <label><input type="checkbox" data-opt="smooth"> Smooth radar</label>
@@ -167,6 +172,10 @@
       'js/scan/ui.js',
       'js/scan/unwarned.js',
       'js/scan/window.js',
+      'js/decode/alarms.js',
+      'js/decode/rpg.js',
+      'js/rpg/panel.js',
+      'js/rpg/status.js',
       'js/products/column.js',
       'js/storms/analysis.js',
       'js/storms/collapse.js',

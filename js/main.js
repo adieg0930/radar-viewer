@@ -2,6 +2,7 @@ import { GLMap } from './render/gl.js';
 import { mercX, mercY, invX, invY, inverse, destination, slantRange } from './render/geo.js';
 import { splitRecords } from './decode/level2.js';
 import { rpcWorker } from './data/rpc.js';
+import { StatusPanel } from './rpg/panel.js';
 import { listL2, listL3, latest, fetchObject, keyTime } from './data/s3.js';
 import { StormMonitor, pulses, collapses, SCANS } from './storms/monitor.js';
 import { drawInflow, drawPulse, drawCollapse } from './storms/draw.js';
@@ -118,14 +119,19 @@ function getFile(bucket, key) {
 
 const gunzip = async (u8) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 
-/** Read a volume file and give it to an engine; returns its summary. */
-async function addVolume(to, key) {
-  let bytes = await getFile('l2', key);
+/** A Level II file or chunk as its header and decompressed records. */
+async function decodeL2(bytes) {
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
   const { header, records } = splitRecords(bytes);
   const out = await Promise.all(records.map((r, i) => (r.compressed
     ? bzPool[i % bzPool.length]({ bytes: r.data.slice() })
     : Promise.resolve(r.data.slice()))));
+  return { header, records: out };
+}
+
+/** Read a volume file and give it to an engine; returns its summary. */
+async function addVolume(to, key) {
+  const { header, records: out } = await decodeL2(await getFile('l2', key));
   return to({ type: 'addVolume', args: { key, header, records: out } }, out.map((o) => o.buffer));
 }
 
@@ -139,6 +145,31 @@ function loadVolume(key) {
   });
 }
 
+// ---------------------------------------------------------------- radar status
+/** Which status data goes with what is on screen. */
+function statusSource() {
+  const local = state.localFile;
+  if (local) {
+    return { site: (local.level2 && summaries.get(local.key)?.icao) || state.site, live: false,
+      id: local.level2 ? local.key : '', bytes: () => files.get(local.key) };
+  }
+  const site = state.site;
+  if (state.live) return { site, live: true };
+  const frame = state.frames[state.frame];
+  if (state.source === 'l2') return { site, live: false, id: frame?.key ?? '', bytes: () => getFile('l2', frame.key) };
+  // Level III frames: the volume file of the same time
+  return { site, live: false, id: frame ? `${site}@${frame.time}` : '',
+    bytes: async () => {
+      const [key] = await latest((t) => listL2(site, t), frame.time, 1);
+      if (!key) throw new Error(`No Level 2 volume for ${site} at that time`);
+      return getFile('l2', key);
+    } };
+}
+const statusPanel = new StatusPanel({
+  el: $('rpg'), body: $('rpgBody'), source: statusSource, fahrenheit: () => state.opts.fahrenheit,
+  decode: async (bytes) => (await decodeL2(bytes)).records,
+});
+
 // ---------------------------------------------------------------- rapid scan
 const isRapidKey = (key) => !!key?.startsWith('rapid:');
 const summaryOf = (key) => (isRapidKey(key) ? rapid.summary : summaries.get(key));
@@ -146,13 +177,7 @@ const rapidActive = () => state.rapid && state.live && state.source === 'l2' && 
 
 const rapid = new RapidScan({
   engine,
-  async decode(bytes) {
-    const { header, records } = splitRecords(bytes);
-    const out = await Promise.all(records.map((r, i) => (r.compressed
-      ? bzPool[i % bzPool.length]({ bytes: r.data.slice() })
-      : Promise.resolve(r.data.slice()))));
-    return { header, records: out };
-  },
+  decode: decodeL2,
   onUpdate() {
     if (!rapidActive() || rapid.site !== state.site) { rapid.stop(); return; }
     const atEnd = state.frame >= state.frames.length - 1;
@@ -392,6 +417,7 @@ async function show() {
   if (token !== showToken) return;
   syncTiltUi();
   draw();
+  statusPanel.changed();
   columnCache.id = '';
   queueReadout();
   queueMetar();
@@ -1507,8 +1533,14 @@ function wireUi() {
   $('tiltUp').onclick = () => stepTilt(1);
   $('tiltDown').onclick = () => stepTilt(-1);
   $('cut').onchange = (e) => { state.cut = +e.target.value; show(); };
-  const drawers = ['options', 'lightning', 'alerts'];
-  const toggle = (name) => () => { for (const id of drawers) $(id).hidden = id === name ? !$(id).hidden : true; };
+  const drawers = ['options', 'lightning', 'alerts', 'rpg'];
+  const toggle = (name) => () => {
+    for (const id of drawers) $(id).hidden = id === name ? !$(id).hidden : true;
+    $('btnStatus').classList.toggle('on', !$('rpg').hidden);
+    statusPanel.refresh();
+  };
+  $('btnStatus').onclick = toggle('rpg');
+  $('rpgClose').onclick = toggle('rpg');
   $('btnOptions').onclick = toggle('options');
   $('btnLightning').onclick = toggle('lightning');
   $('btnAlerts').onclick = toggle('alerts');
@@ -1526,6 +1558,7 @@ function wireUi() {
       const k = el.dataset.opt;
       state.opts[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
       store.set('opts', state.opts);
+      statusPanel.refresh();
       if (k === 'experimental') { syncExperimental(); syncLegend(); draw(); }
       else if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };
@@ -1754,7 +1787,7 @@ async function init() {
   setInterval(() => { if (state.live && !state.playing && !document.hidden) queueStorms(); }, 30000);
   setInterval(preloadModel, 3000); // costs nothing once the squares are in memory
   setInterval(() => { if (state.live && !state.playing && !document.hidden) queueAlerts(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); queueStorms(); queueAlerts(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); queueStorms(); queueAlerts(); statusPanel.refresh(); } });
   queueAlerts();
   queueMetar();
 }

@@ -1,13 +1,25 @@
 <!doctype html><meta charset="utf-8"><title>radar status check</title>
 <body style="font:13px monospace;white-space:pre-wrap;background:#111;color:#ddd">
 <script type="module">
-// Reads the status messages of live radars: ?sites=KPAH,KLOT&back=N (whole volumes to scan per site)&codes=1 (only messages with alarm codes)
+// Reads the status messages of live radars (or ?panel=KXXX): ?sites=KPAH,KLOT&back=N (whole volumes to scan per site)&codes=1 (only messages with alarm codes)
 import { newestVolume, volumeChunks, prevVolume } from '../js/data/chunks.js';
 import { fetchObject } from '../js/data/s3.js';
 import { splitRecords } from '../js/decode/level2.js';
 import { bunzip2 } from '../js/decode/bzip2.js';
 import { readRpg } from '../js/decode/rpg.js';
 const q = new URLSearchParams(location.search);
+// ?panel=KXXX shows the real status panel fed by that radar's live data
+if (q.get('panel')) {
+  const { StatusPanel } = await import('../js/rpg/panel.js');
+  const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `../css/style.css?${Date.now()}` });
+  document.head.append(css);
+  const el = Object.assign(document.createElement('aside'), { id: 'rpg', className: 'drawer' });
+  const body = document.createElement('div');
+  el.append(body); document.body.replaceChildren(el);
+  new StatusPanel({ el, body, fahrenheit: () => true, source: () => ({ site: q.get('panel'), live: true }),
+    decode: async (bytes) => splitRecords(bytes).records.map((r) => (r.compressed ? bunzip2(r.data.slice()) : r.data.slice())) }).refresh();
+  await new Promise(() => {});
+}
 const sites = (q.get('sites') || 'KPAH').split(','), back = Number(q.get('back') || 0);
 const say = (s) => document.body.append(s + '\n');
 const read = async (c, into) => readRpg(splitRecords(await fetchObject('chunks', c.key)).records

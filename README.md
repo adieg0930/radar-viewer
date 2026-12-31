@@ -37,11 +37,18 @@ Shareable link example:
 
 **Level II** (every tilt): Z, V, SRV, SW, ZDR, CC, PHI, KDP, ROT, NROT, DIV, TDS.
 
+**Level II, whole volume:** Z −20°C.
+
 **Level III**: Z, V (0.5°–3.4°), SRM (0.5, 1.4, 2.4, 3.4°), ZDR, CC, KDP, HC (0.5°–3.4°),
 HHC, EET, VIL, one hour and storm total precipitation.
 
 ### How the computed products work
 
+* **Z −20°C** is reflectivity on the −20 °C surface. The height of that surface
+  round the radar comes from the HRRR analysis (one Open-Meteo profile where
+  HRRR has nothing). Each point is interpolated in height between the beams just
+  below and above it, out to 300 km. It is blank where no beam reaches that
+  height, such as close to the radar. It uses the reflectivity color table.
 * **Dealiasing** is region based (the approach Py-ART uses).
 * **SRV** subtracts the storm motion set in Options (default 240° at 30 kt).
 * **KDP** in Level II mode is a least squares slope of smoothed PHI over about 4 km.

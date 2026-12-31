@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>-20 °C height check</title>
+<pre id="out">working…</pre>
+<script type="module">
+  // Real HRRR heights of the -20 °C surface round a few radars.
+  import { Hrrr } from '../js/env/hrrr.js';
+  import { heightGrid } from '../js/products/isotherm.js';
+  import { fetchProfile } from '../js/env/profile.js';
+  const SITES = [['KPAH', 37.068, -88.772, 150], ['KTLX', 35.333, -97.278, 390], ['KAMX', 25.611, -80.413, 30], ['KMVX', 47.528, -97.325, 330]];
+  const out = document.getElementById('out'), model = new Hrrr(), lines = [];
+  for (const [id, lat, lon, alt] of SITES) {
+    const t = Date.now();
+    try {
+      const g = await heightGrid({ lat, lon, alt }, Date.now(), model, fetchProfile);
+      const h = g.h.filter(Number.isFinite), kft = (v) => ((v * 3.28084) / 1000).toFixed(1);
+      lines.push(`${id}  ${g.source} ${new Date(g.valid).toISOString().slice(11, 16)}Z  -20C at ${kft(Math.min(...h))} to ${kft(Math.max(...h))} kft ARL  (${h.length}/${g.h.length} points, ${((Date.now() - t) / 1000).toFixed(1)} s)`);
+    } catch (e) { lines.push(`${id}  ${e.message}`); }
+    out.textContent = lines.join('\n');
+  }
+  out.textContent += '\ndone';
+</script>

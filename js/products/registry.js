@@ -5,6 +5,7 @@ import { sweepField, resample, beamHeight, MISSING, isValid } from './field.js';
 import { inverse, slantRange } from '../render/geo.js';
 import { dealias } from './dealias.js';
 import { srv, llsd, kdp, tds } from './derived.js';
+import { onSurface } from './isotherm.js';
 
 export const L2_PRODUCTS = [
   { id: 'Z', name: 'Reflectivity', table: 'REF', needs: 'REF' },
@@ -19,6 +20,8 @@ export const L2_PRODUCTS = [
   { id: 'NROT', name: 'Normalized rotation', table: 'NROT', needs: 'VEL' },
   { id: 'DIV', name: 'Radial divergence', table: 'DIV', needs: 'VEL' },
   { id: 'TDS', name: 'Tornado debris signature', table: 'TDS', needs: 'VEL' },
+  // made from the whole volume, so it has no tilts
+  { id: 'Z20C', label: 'Z −20°C', name: 'Reflectivity at −20 °C', table: 'REF', needs: 'REF', volume: true },
 ];
 
 // Level III: AWIPS mnemonic suffix per tilt. Tilt prefixes N0, NA, N1, NB, N2, N3.
@@ -48,6 +51,7 @@ const speedMs = (kt) => kt * 0.514444;
 /** Return the sweeps at a tilt that can produce `product` (oldest first). */
 export function cutsFor(tilt, product) {
   const p = L2_PRODUCTS.find((x) => x.id === product);
+  if (p.volume) return [];
   let cuts = tilt.sweeps.filter((s) => s.moments.includes(p.needs));
   // In split cuts, prefer the surveillance sweep for reflectivity
   if (p.needs === 'REF') {
@@ -69,6 +73,11 @@ function companion(vol, tilt, moment, grid) {
 
 export function computeL2(vol, tiltIndex, product, cutIndex = -1, opts = {}) {
   const p = L2_PRODUCTS.find((x) => x.id === product);
+  if (p.volume) {
+    const sweeps = vol.tilts.map((t) => cutsFor(t, 'Z').at(-1)).filter(Boolean);
+    const field = opts.iso && onSurface(vol, sweeps, opts.iso);
+    return field ? { ...field, product, table: p.table, cut: 0, ncuts: 0 } : null;
+  }
   const tilt = vol.tilts[tiltIndex];
   const cuts = tilt ? cutsFor(tilt, product) : [];
   if (!cuts.length) return null;

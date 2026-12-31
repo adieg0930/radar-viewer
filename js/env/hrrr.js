@@ -161,6 +161,21 @@ export class Hrrr {
     return profile ? { profile } : { none: true };
   }
 
+  /** peek(), after waiting for whatever has to be read. */
+  async at(lat, lon, time) {
+    let p = this.peek(lat, lon, time);
+    for (let i = 0; p.loading && i < 6; i++) {
+      const f = this.find(time);
+      if (f.hour === undefined) await f.promise;
+      else {
+        const { row, col } = gridPoint(lat, lon);
+        await this.square(f.hour, `${Math.floor(row / CHUNK)}.${Math.floor(col / CHUNK)}`).promise;
+      }
+      p = this.peek(lat, lon, time);
+    }
+    return p;
+  }
+
   column(tile, i, valid) {
     const v = (id) => { const x = tile[id][i]; return x > -9000 ? x : NaN; };
     const elev = v('surface.HGT');

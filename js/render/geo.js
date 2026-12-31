@@ -27,3 +27,5 @@ export function destination(lat, lon, az, s) {
 
 /** Ground distance -> slant range along a beam at elevation `el` (4/3 earth). */
 export const slantRange = (s, el) => (RE43 * Math.sin(s / RE43)) / Math.cos(el * D + s / RE43);
+/** The ground distance under a gate of a 0° beam. */
+export const groundRange0 = (r) => RE43 * Math.atan(r / RE43);

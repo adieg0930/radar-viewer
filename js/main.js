@@ -5,6 +5,7 @@ import { rpcWorker } from './data/rpc.js';
 import { listL2, listL3, latest, fetchObject, keyTime } from './data/s3.js';
 import { RapidScan } from './data/rapid.js';
 import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
+import { heightGrid, surfaceHeight } from './products/isotherm.js';
 import { azimuthLookup, beamHeight, isValid, RF } from './products/field.js';
 import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
 import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/layers.js';
@@ -189,6 +190,7 @@ async function level2Field(key, product) {
   const live = isRapidKey(key);
   const summary = live ? rapid.summary : summaries.get(key) || await loadVolume(key);
   if (!summary) return null;
+  if (L2_PRODUCTS.find((x) => x.id === product)?.volume) return volumeField(key, summary, product);
   const tilt = tiltIndex(summary, product);
   if (tilt < 0) return null;
   const opts = computeOpts();
@@ -204,6 +206,31 @@ async function level2Field(key, product) {
       r.field.site = summary.icao || state.site;
       fields.set(id, r.field);
       if (live) keepNewest(`${product}|${angle}|${state.cut}`, id);
+    }
+    return r.field;
+  });
+}
+
+/** A product made from every tilt and the model's heights of a temperature. */
+async function volumeField(key, summary, product) {
+  const live = isRapidKey(key);
+  const { site, time } = summary;
+  const reading = model.peek(site.lat, site.lon, time).loading;
+  if (reading) status('Reading model temperatures…');
+  const iso = await heightGrid(site, time, model, fetchProfile);
+  if (reading) status('');
+  const sig = live ? summary.tilts.map((t) => t.sig).join() : '';
+  const id = `${key}|${sig}|${product}|${iso.source}|${iso.valid}`;
+  const f = fields.get(id);
+  if (f) return f;
+  return once(id, async () => {
+    const ask = () => engine({ type: 'compute', args: { key, tilt: 0, product, opts: { iso } } });
+    let r = await ask();
+    if (r.evicted && !live) { await loadVolume(key); r = await ask(); }
+    if (r.field) {
+      r.field.site = summary.icao || state.site;
+      fields.set(id, r.field);
+      if (live) keepNewest(product, id);
     }
     return r.field;
   });
@@ -237,6 +264,8 @@ function l3Code(p) {
 }
 
 const productList = () => (state.source === 'l2' ? L2_PRODUCTS : L3_PRODUCTS);
+/** The name on the product buttons and labels. */
+const short = (id) => L2_PRODUCTS.find((p) => p.id === id)?.label ?? id;
 /** Keep a panel's product valid when switching between Level 2 and Level 3. */
 function mapProduct(id) {
   const list = productList();
@@ -312,10 +341,11 @@ async function show() {
       const f = await fieldFor(panel, frame);
       if (token !== showToken) return;
       panel.field = f;
-      panel.note = !f ? `${panel.product}: not available` : panel.product === 'TDS' && !f.gates ? 'No debris signature found' : '';
+      panel.note = !f ? `${short(panel.product)}: not available` : panel.product === 'TDS' && !f.gates ? 'No debris signature found'
+        : f.iso && !f.gates ? 'No echo at −20 °C' : '';
     } catch (e) {
       if (token !== showToken) return;
-      panel.field = null; panel.note = `${panel.product}: ${e.message}`;
+      panel.field = null; panel.note = `${short(panel.product)}: ${e.message}`;
       status(e.message, true);
     }
     draw();
@@ -948,12 +978,13 @@ function drawLegend(rect, panel, colors) {
     const el = f.elev ? `${f.elev.toFixed(1)}° ` : '';
     const tag = Math.min(rect.w, 320);
     ctx.fillStyle = '#000b'; ctx.fillRect(x + 6 - tag, y - 28, tag, 36);
-    text(`${f.site || state.site} ${el}${panel.product}  ${t.slice(0, 10)} ${t.slice(11, 19)}Z`, x, y, '#fff', 'right');
+    text(`${f.site || state.site} ${el}${short(panel.product)}  ${t.slice(0, 10)} ${t.slice(11, 19)}Z`, x, y, '#fff', 'right');
     const age = state.live && !state.localFile ? Math.round((Date.now() - f.time) / 60000) : 0;
     const sm = f.motion ? ` (storm ${state.opts.stormDir}° ${state.opts.stormSpeed} kt)` : f.storm ? ` (storm ${f.storm.dirFrom.toFixed(0)}° ${f.storm.speedKt.toFixed(0)} kt)` : '';
     const frames = state.frames.length > 1 && !state.localFile ? `  [${state.frame + 1}/${state.frames.length}]` : '';
     const fast = isRapidKey(state.frames[state.frame]?.key) && !state.localFile ? '  · rapid' : '';
-    text(`${name}${sm}${fast}${age > 15 ? `  ⚠ ${age} min old` : ''}${frames}`, x, y - 15, age > 15 ? '#ffb74d' : '#ccc', 'right');
+    const from = f.iso ? ` (${f.iso.source} ${new Date(f.iso.valid).toISOString().slice(11, 16)}Z)` : '';
+    text(`${name}${from}${sm}${fast}${age > 15 ? `  ⚠ ${age} min old` : ''}${frames}`, x, y - 15, age > 15 ? '#ffb74d' : '#ccc', 'right');
   }
   if (panel.note) text(panel.note, rect.x + rect.w / 2, rect.y + 46, '#ffd54f', 'center');
 }
@@ -969,7 +1000,9 @@ function sample(field, lat, lon) {
   if (!lut) azCache.set(field, (lut = azimuthLookup(field)));
   const ray = lut[Math.floor(az * 10) % 3600];
   const value = g >= 0 && g < field.ngates && ray >= 0 ? field.data[ray * field.ngates + g] : null;
-  return { value, az, ground: s, height: beamHeight(r, field.elev) };
+  // on a temperature surface the height is the surface's, not a beam's
+  const level = field.iso ? surfaceHeight(field.iso, az, s) : NaN;
+  return { value, az, ground: s, height: Number.isFinite(level) ? level : beamHeight(r, field.elev) };
 }
 
 function drawCursor(rect, panel, colors, index) {
@@ -989,7 +1022,7 @@ function drawCursor(rect, panel, colors, index) {
     v = colors.kind === 'HC' ? HC_LABELS[s.value] ?? String(s.value)
       : `${x2.toFixed(['RHO', 'TDS', 'ZDR', 'KDP', 'PRECIP', 'NROT'].includes(colors.kind) ? 2 : 1)} ${unitLabel(colors)}`;
   }
-  const lines = [[`${panel.product} ${v}`, '#fff'],
+  const lines = [[`${short(panel.product)} ${v}`, '#fff'],
     [`${s.az.toFixed(0)}° ${(s.ground / 1852).toFixed(1)} nm  ${Math.round((s.height * 3.28084) / 100) * 100} ft ARL`, '#ccc']];
   // the long environment block only goes in the panel being pointed at
   if (state.opts.env && index === cursor.panel) lines.push(...environmentLines(panel.field, s, lat, lon));
@@ -1111,7 +1144,7 @@ function syncProductUi() {
   const active = state.panels[state.active].product;
   $('products').replaceChildren(...productList().map((p) => {
     const b = document.createElement('button');
-    b.textContent = p.id; b.title = p.name; b.dataset.id = p.id;
+    b.textContent = p.label ?? p.id; b.title = p.name; b.dataset.id = p.id;
     b.classList.toggle('on', p.id === active);
     b.onclick = () => setProduct(p.id);
     return b;

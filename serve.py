@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Run the viewer on your own computer: python3 serve.py  ->  http://localhost:8000
-Also relays /proxy/l2 and /proxy/l3 to the NEXRAD buckets in case the browser
+Also relays /proxy/<name>/... to the public data buckets in case the browser
 cannot reach them directly."""
 import http.server, os, sys, urllib.error, urllib.request
 
 BUCKETS = {'l2': 'https://unidata-nexrad-level2.s3.amazonaws.com/',
-           'l3': 'https://unidata-nexrad-level3.s3.amazonaws.com/'}
+           'l3': 'https://unidata-nexrad-level3.s3.amazonaws.com/',
+           'mrms': 'https://noaa-mrms-pds.s3.amazonaws.com/',
+           **{f'glm{n}': f'https://noaa-goes{n}.s3.amazonaws.com/' for n in (16, 17, 18, 19)}}
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
 

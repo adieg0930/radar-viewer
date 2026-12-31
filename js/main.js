@@ -6,6 +6,8 @@ import { listL2, listL3, latest, fetchObject, keyTime } from './data/s3.js';
 import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
 import { azimuthLookup, beamHeight, isValid, RF } from './products/field.js';
 import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
+import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/layers.js';
+import { fetchProfile, atHeight, levelOf, donavon } from './env/profile.js';
 import { DEFAULT_TABLES, HC_LABELS, HC_CODES } from './color/defaults.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +17,7 @@ const store = {
 };
 
 const DEFAULT_OPTS = { smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
-  dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500 };
+  env: true, fahrenheit: false, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500 };
 
 const state = {
   site: store.get('site', 'KPAH'),
@@ -34,7 +36,10 @@ const state = {
   frame: 0,
   playing: false,
   localFile: null,
+  ltg: store.get('ltg', []), // loaded lightning layers: [{id, visible}]
+  glmMinutes: store.get('glmMinutes', 5),
 };
+const ltgData = {}; // id -> latest result for the displayed frame
 
 let sites = [];
 const stage = $('stage'), overlay = $('overlay'), ctx = overlay.getContext('2d');
@@ -246,6 +251,161 @@ async function show() {
   if (token !== showToken) return;
   syncTiltUi();
   draw();
+  columnCache.id = '';
+  queueReadout();
+  await updateLightning();
+}
+
+// ---------------------------------------------------------------- lightning
+/** Time the lightning should match: the frame on screen, or now at the live end. */
+function lightningTime() {
+  const atLiveEnd = state.live && !state.localFile && !state.playing && state.frame >= state.frames.length - 1;
+  if (atLiveEnd) return Math.floor(Date.now() / 20000) * 20000;
+  return state.panels[0].field?.time ?? state.frames[state.frame]?.time ?? (state.live ? Date.now() : state.time);
+}
+
+let ltgToken = 0;
+const ltgShown = {}; // id -> token of the result on screen
+async function updateLightning() {
+  const token = ++ltgToken;
+  const time = lightningTime();
+  const lon = sites.find((s) => s.id === state.site)?.lon ?? -90;
+  await Promise.all(state.ltg.filter((l) => l.visible).map(async ({ id }) => {
+    let data;
+    try { data = await loadLightning(id, { time, lon, glmMinutes: state.glmMinutes }); } catch (e) { data = { error: e.message }; }
+    // during a loop an older frame can finish late; never replace newer with older
+    if (token < (ltgShown[id] ?? 0)) return;
+    ltgShown[id] = token;
+    ltgData[id] = data;
+    syncLegend();
+    draw();
+  }));
+}
+
+function syncLegend() {
+  $('legend').replaceChildren(...state.ltg.map((l) => {
+    const layer = LIGHTNING.find((x) => x.id === l.id);
+    const b = document.createElement('button');
+    b.textContent = `⚡ ${layer.short}${l.visible ? ` · ${describe(ltgData[l.id])}` : ' (off)'}`;
+    b.classList.toggle('off', !l.visible);
+    b.title = l.visible ? 'Tap to hide' : 'Tap to show';
+    b.onclick = () => {
+      l.visible = !l.visible;
+      store.set('ltg', state.ltg);
+      syncLegend(); draw();
+      if (l.visible) updateLightning();
+    };
+    return b;
+  }));
+}
+
+function buildLightningMenu() {
+  $('ltgList').replaceChildren(...LIGHTNING.map((layer) => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = layer.id;
+    box.checked = state.ltg.some((l) => l.id === layer.id);
+    box.onchange = () => {
+      state.ltg = state.ltg.filter((l) => l.id !== layer.id);
+      delete ltgData[layer.id];
+      if (box.checked) state.ltg.push({ id: layer.id, visible: true });
+      store.set('ltg', state.ltg);
+      syncLegend(); draw(); updateLightning();
+    };
+    label.append(box, ` ${layer.name}`);
+    return label;
+  }));
+  $('glmMinutes').value = state.glmMinutes;
+  $('glmMinutes').onchange = (e) => {
+    state.glmMinutes = +e.target.value;
+    store.set('glmMinutes', state.glmMinutes);
+    updateLightning();
+  };
+}
+
+// ---------------------------------------------------------------- environment readout
+let env = { id: '' };          // model profile under the cursor
+const columnCache = { id: '' }; // radar column under the cursor
+let readoutTimer;
+
+/** Fetch profile and radar column once the cursor rests for a moment. */
+function queueReadout() {
+  clearTimeout(readoutTimer);
+  if (!state.opts.env || !cursor) return;
+  readoutTimer = setTimeout(async () => {
+    if (!cursor) return;
+    const lat = invY(cursor.wy), lon = invX(cursor.wx);
+    const panel = state.panels[cursor.panel] ?? state.panels[0];
+    const time = panel.field?.time;
+    if (!time) return;
+
+    const key = state.localFile ? (state.localFile.level2 ? state.localFile.key : null)
+      : state.source === 'l2' ? state.frames[state.frame]?.key : null;
+    const colId = `${key}|${lat.toFixed(3)}|${lon.toFixed(3)}`;
+    if (key && columnCache.id !== colId) {
+      engine({ type: 'column', args: { key, lat, lon } }).then(async (r) => {
+        if (r.evicted) { await loadVolume(key); r = await engine({ type: 'column', args: { key, lat, lon } }); }
+        Object.assign(columnCache, { id: colId, lat, lon, data: r.column });
+        draw();
+      }).catch(() => {});
+    }
+
+    const envId = `${lat.toFixed(1)},${lon.toFixed(1)},${Math.round(time / 3600000)}`;
+    if (env.id !== envId) {
+      env = { id: envId };
+      const mine = env;
+      try { mine.profile = await fetchProfile(lat, lon, time); } catch (e) { mine.error = e.message; }
+      draw();
+    }
+  }, 250);
+}
+
+const near = (a, b) => Math.abs(a - b) < 0.006;
+const kft = (m) => `${((m * 3.28084) / 1000).toFixed(1)} kft`;
+const temp = (c) => (state.opts.fahrenheit ? `${Math.round((c * 9) / 5 + 32)}°F` : `${c.toFixed(1)}°C`);
+
+/** Extra readout lines: model values at the beam and the 50 dBZ hail check. */
+function environmentLines(field, s, lat, lon) {
+  const lines = [];
+  const time = field.time;
+  const envId = `${lat.toFixed(1)},${lon.toFixed(1)},${Math.round(time / 3600000)}`;
+  const profile = env.id === envId ? env.profile : null;
+  if (profile) {
+    const at = atHeight(profile, field.alt + s.height);
+    lines.push(at ? [`T ${temp(at.t)}  Td ${temp(at.td)}  Tw ${temp(at.tw)}`, '#9fe8a0'] : ['beam above model profile', '#aaa']);
+  } else {
+    lines.push([env.id === envId && env.error ? env.error : 'model: loading…', '#aaa']);
+  }
+
+  const col = columnCache.id && near(columnCache.lat, lat) && near(columnCache.lon, lon) ? columnCache.data : null;
+  const l2 = state.localFile ? state.localFile.level2 : state.source === 'l2';
+  // heights above ground where the model gives the terrain, else above the radar
+  const agl = profile ? field.alt - profile.elev : 0;
+  const ref = profile ? 'AGL' : 'ARL';
+  let topFt = null;
+  if (!l2) lines.push(['50 dBZ height: Level 2 only', '#aaa']);
+  else if (!col) lines.push(['50 dBZ: …', '#aaa']);
+  else if (col.top === null) lines.push([col.max === null ? '50 dBZ: no radar coverage' : `no 50 dBZ here (max ${col.max > -99 ? Math.round(col.max) : '—'})`, '#aaa']);
+  else {
+    topFt = (col.top + agl) * 3.28084;
+    lines.push([`50 dBZ top ${col.atLeast ? '≥' : ''}${kft(col.top + agl)} ${ref}`, '#ffd54f']);
+  }
+
+  if (profile) {
+    const z0 = levelOf(profile, 0), zm20 = levelOf(profile, -20), wbz = levelOf(profile, 0, true);
+    const ground = (z) => (z === null ? '—' : ((z - profile.elev) * 3.28084 / 1000).toFixed(1));
+    lines.push([`0°C ${ground(z0)}  WBZ ${ground(wbz)}  -20°C ${ground(zm20)} kft`, '#ccc']);
+    const need = z0 === null ? null : donavon((z0 - profile.elev) * 3.28084);
+    if (need === null) lines.push(['1" hail height: melting level off table', '#aaa']);
+    else {
+      const met = topFt !== null && topFt >= need;
+      const diff = topFt === null ? '' : `  (${topFt >= need ? '+' : ''}${((topFt - need) / 1000).toFixed(1)})`;
+      lines.push([`1" hail needs 50 dBZ to ${(need / 1000).toFixed(1)} kft${diff}`, met ? '#ff6b6b' : '#ccc']);
+    }
+    lines.push([`model valid ${new Date(profile.valid).toISOString().slice(11, 16)}Z`, '#888']);
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------- view
@@ -315,11 +475,14 @@ function render() {
       { cx: state.view.cx, cy: state.view.cy, scale: worldPx() * dpr }, panel.field, colors, o.smooth);
     ctx.save();
     ctx.beginPath(); ctx.rect(rect.x, rect.y, rect.w, rect.h); ctx.clip();
+    for (const l of state.ltg) {
+      if (l.visible) drawLightning(ctx, rect, ltgData[l.id], (lon, lat) => project(rect, lon, lat), state.view.zoom);
+    }
     drawCities(rect);
     if (o.rings) drawRings(rect, panel);
     if (o.sites) drawSites(rect);
     drawLegend(rect, panel, colors);
-    drawCursor(rect, panel, colors);
+    drawCursor(rect, panel, colors, i);
     ctx.restore();
     if (state.nPanels > 1) {
       ctx.strokeStyle = i === state.active ? '#6cc0f5' : '#555';
@@ -441,7 +604,7 @@ function drawLegend(rect, panel, colors) {
 }
 
 // ---------------------------------------------------------------- cursor sampling
-let cursor = null; // {wx, wy} in mercator world units
+let cursor = null; // {wx, wy, panel} in mercator world units
 const azCache = new WeakMap();
 function sample(field, lat, lon) {
   const { s, az } = inverse(field.lat, field.lon, lat, lon);
@@ -454,14 +617,15 @@ function sample(field, lat, lon) {
   return { value, az, ground: s, height: beamHeight(r, field.elev) };
 }
 
-function drawCursor(rect, panel, colors) {
+function drawCursor(rect, panel, colors, index) {
   if (!cursor) return;
   const x = rect.x + rect.w / 2 + (cursor.wx - state.view.cx) * worldPx();
   const y = rect.y + rect.h / 2 + (cursor.wy - state.view.cy) * worldPx();
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(x - 7, y); ctx.lineTo(x + 7, y); ctx.moveTo(x, y - 7); ctx.lineTo(x, y + 7); ctx.stroke();
   if (!panel.field || !colors) return;
-  const s = sample(panel.field, invY(cursor.wy), invX(cursor.wx));
+  const lat = invY(cursor.wy), lon = invX(cursor.wx);
+  const s = sample(panel.field, lat, lon);
   let v = 'no data';
   if (s.value === RF) v = 'RF';
   else if (s.value !== null && isValid(s.value)) {
@@ -469,11 +633,21 @@ function drawCursor(rect, panel, colors) {
     v = colors.kind === 'HC' ? HC_LABELS[s.value] ?? String(s.value)
       : `${x2.toFixed(['RHO', 'TDS', 'ZDR', 'KDP', 'PRECIP', 'NROT'].includes(colors.kind) ? 2 : 1)} ${unitLabel(colors)}`;
   }
-  ctx.font = 'bold 12px ui-monospace, monospace';
-  const right = x > rect.x + rect.w - 190;
-  const tx = right ? x - 10 : x + 10, align = right ? 'right' : 'left';
-  text(`${panel.product} ${v}`, tx, y - 6, '#fff', align);
-  text(`${s.az.toFixed(0)}° ${(s.ground / 1852).toFixed(1)} nm  ${Math.round((s.height * 3.28084) / 100) * 100} ft ARL`, tx, y + 14, '#ccc', align);
+  const lines = [[`${panel.product} ${v}`, '#fff'],
+    [`${s.az.toFixed(0)}° ${(s.ground / 1852).toFixed(1)} nm  ${Math.round((s.height * 3.28084) / 100) * 100} ft ARL`, '#ccc']];
+  // the long environment block only goes in the panel being pointed at
+  if (state.opts.env && index === cursor.panel) lines.push(...environmentLines(panel.field, s, lat, lon));
+
+  ctx.font = `bold ${rect.w < 500 ? 11 : 12}px ui-monospace, monospace`;
+  const lh = 15;
+  const bw = Math.max(...lines.map(([t]) => ctx.measureText(t).width)) + 10;
+  const bh = lines.length * lh + 6;
+  let bx = x + 14, by = y + 10;
+  if (bx + bw > rect.x + rect.w - 2) bx = x - 14 - bw;
+  if (by + bh > rect.y + rect.h - 2) by = y - 10 - bh;
+  bx = Math.max(rect.x + 2, bx); by = Math.max(rect.y + 2, by);
+  ctx.fillStyle = '#000c'; ctx.fillRect(bx, by, bw, bh);
+  lines.forEach(([t, color], i) => text(t, bx + 5, by + 14 + i * lh, color));
 }
 
 // ---------------------------------------------------------------- UI
@@ -688,13 +862,16 @@ function wireUi() {
   $('tiltUp').onclick = () => stepTilt(1);
   $('tiltDown').onclick = () => stepTilt(-1);
   $('cut').onchange = (e) => { state.cut = +e.target.value; show(); };
-  $('btnOptions').onclick = () => { $('options').hidden = !$('options').hidden; };
+  $('btnOptions').onclick = () => { $('lightning').hidden = true; $('options').hidden = !$('options').hidden; };
+  $('btnLightning').onclick = () => { $('options').hidden = true; $('lightning').hidden = !$('lightning').hidden; };
+  buildLightningMenu();
+  syncLegend();
   for (const el of document.querySelectorAll('[data-opt]')) {
     el.onchange = () => {
       const k = el.dataset.opt;
       state.opts[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
       store.set('opts', state.opts);
-      if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings'].includes(k)) draw(); else show();
+      if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit'].includes(k)) { draw(); queueReadout(); } else show();
     };
   }
   $('stormFromRadar').onclick = stormFromRadar;
@@ -749,7 +926,8 @@ function wirePointer() {
   const local = (e) => { const r = overlay.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const setCursor = (x, y) => {
     const i = rectAt(x, y);
-    cursor = i < 0 ? null : unproject(panelRects()[i], x, y);
+    cursor = i < 0 ? null : { ...unproject(panelRects()[i], x, y), panel: i };
+    queueReadout();
   };
   overlay.onpointerdown = (e) => {
     overlay.setPointerCapture(e.pointerId);
@@ -757,6 +935,7 @@ function wirePointer() {
     if (pointers.size === 1) moved = 0; else moved = 99;
     pinch = 0;
     $('options').hidden = true;
+    $('lightning').hidden = true;
   };
   overlay.onpointermove = (e) => {
     const [x, y] = local(e);
@@ -853,6 +1032,7 @@ async function init() {
 
   await loadTimeline();
   setInterval(() => { if (state.live && !state.playing && !state.localFile && !document.hidden) loadTimeline(true); }, 60000);
+  setInterval(() => { if (state.live && !state.playing && !document.hidden && state.ltg.some((l) => l.visible)) updateLightning(); }, 20000);
 }
 
 window.radarViewer = { state, setSite }; // handy from the browser console

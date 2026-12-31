@@ -2,7 +2,8 @@
 
 AWIPS-style NEXRAD radar viewer that runs entirely in the browser. It reads the public
 Level II and Level III buckets on AWS, decodes them itself and draws with WebGL.
-No build step and no dependencies.
+It can overlay lightning and reads model temperatures and 50 dBZ heights at the cursor.
+No build step and nothing to install.
 
 ## Run it
 
@@ -23,7 +24,8 @@ run it with `serve.py`, which relays the requests.
 | Panels | 1, 2 or 4 linked panels (key P); click a panel, then pick its product |
 | Loop | choose a frame count, then space bar or Loop (← → steps) |
 | Past events | enter a UTC time |
-| Sample | move the cursor: value, azimuth, range and beam height |
+| Sample | move the cursor (tap on a phone): value, range, beam height, model and hail lines |
+| Lightning | **⚡ Lightning**, check layers; tap a name at the bottom right to hide or show |
 | Your own files | **Open file** or drag a Level II / III file onto the map |
 
 Shareable link example:
@@ -50,6 +52,31 @@ HHC, EET, VIL, one hour and storm total precipitation.
   within 1.5 km, below 3.5 km. Most thresholds are in Options. A blank panel means
   nothing met them. It is a screening aid, not a confirmation of a tornado.
 
+## Lightning
+
+* **GLM flashes**: GOES East or West flash locations over the last 5, 10 or 15 minutes,
+  colored by age (from 2018).
+* **CG density**: NLDN cloud-to-ground density over 1, 5, 15 or 30 minutes from MRMS.
+  CONUS only, from about late 2020. It is a gridded density, not individual strikes.
+
+Both follow the time of the radar frame on screen.
+
+## Cursor readout
+
+* **T, Td, Tw** at the beam center height over the cursor, from Open-Meteo model data
+  (nearest hour, sampled every 0.1°). It is a model value, not an observation.
+  Tw is computed from the psychrometric equation.
+* **50 dBZ top**: highest 50 dBZ echo in the column, from all Level II tilts,
+  interpolated between beams. "≥" means it is still there on the highest beam.
+* **0°C, wet bulb zero and -20°C heights**, above the model's ground level.
+* **1" hail**: the 50 dBZ height needed for 1 inch hail, from the Donavon (2010) table
+  by melting level, as reproduced in the NWS Corpus Christi
+  [warning techniques document](https://www.weather.gov/media/crp/Severe_Weather_Warning_Techniques_Buchanan_2019.pdf).
+  The number in parentheses is how far above (+) or below (-) that the echo is, in kft.
+
+Model data starts in March 2021. Turn the readout off, or switch to °F, in Options.
+Open-Meteo is free for non-commercial use only and limits request rates.
+
 ## Color tables
 
 **Color tables** accepts GRLevelX `.pal` files (`Color`, `Color4`, `SolidColor`, `RF`,
@@ -68,6 +95,9 @@ Each product keeps its own table in your browser.
 
     js/decode/     bzip2, Level II and Level III parsers
     js/products/   dealiasing, derived products, product list
+    js/lightning/  GLM and MRMS decoders and layers
+    js/env/        model profile and hail technique
+    js/vendor/     jsfive (HDF5 reader, public domain)
     js/render/     WebGL map and geometry
     js/color/      .pal / .cmap parsing and default tables
     data/          sites, counties, states, highways, cities
@@ -81,9 +111,13 @@ and give it a table in `js/color/defaults.js`.
     python3 tests/compare_metpy.py <level2 or level3 files>
     python3 tests/compare_dealias.py <level2 file>
     python3 tests/browser.py <MetPy staticdata dir> <screenshot dir>
+    node tests/lightning.mjs <GLM .nc file> [<MRMS .grib2.gz file>]
+    python3 tests/browser_lightning.py <MetPy staticdata dir> <GLM .nc file> <screenshot dir>
 
 ## Data credits
 
-NEXRAD data: NOAA, distributed on AWS by NSF Unidata. Boundaries: US Census via
+NEXRAD data: NOAA, distributed on AWS by NSF Unidata. GOES GLM and MRMS: NOAA open data.
+Model data: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0). HDF5 reader:
+[jsfive](https://github.com/usnistgov/jsfive). Boundaries: US Census via
 [us-atlas](https://github.com/topojson/us-atlas). Highways: Natural Earth (public domain).
 Cities: [GeoNames](https://www.geonames.org/) (CC BY 4.0).

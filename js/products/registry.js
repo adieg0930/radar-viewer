@@ -1,7 +1,8 @@
 // Product list and the code that turns a Level II volume into a displayable field.
 // To add a custom product: add an entry to L2_PRODUCTS, give it a colour table kind
 // in color/defaults.js and compute it in computeL2().
-import { sweepField, resample, MISSING, isValid } from './field.js';
+import { sweepField, resample, beamHeight, MISSING, isValid } from './field.js';
+import { inverse, slantRange } from '../render/geo.js';
 import { dealias } from './dealias.js';
 import { srv, llsd, kdp, tds } from './derived.js';
 
@@ -105,4 +106,35 @@ export function computeL2(vol, tiltIndex, product, cutIndex = -1, opts = {}) {
     return { ...base, ...extra, data, gates: data.reduce((n, v) => n + (isValid(v) ? 1 : 0), 0) };
   }
   return null;
+}
+
+/** Highest height (m above radar) of `threshold` dBZ in the column over lat/lon. */
+export function echoTop(vol, lat, lon, threshold = 50) {
+  const { s, az } = inverse(vol.site.lat, vol.site.lon, lat, lon);
+  const samples = [];
+  for (const tilt of vol.tilts) {
+    const sweep = cutsFor(tilt, 'Z').at(-1);
+    if (!sweep) continue;
+    let rad = null, best = 1.5; // degrees
+    for (const r of sweep.radials) {
+      const d = Math.abs(((r.az - az + 540) % 360) - 180);
+      if (d < best && r.moments.REF) { best = d; rad = r; }
+    }
+    if (!rad) continue;
+    const m = rad.moments.REF, range = slantRange(s, sweep.elev);
+    const g = Math.round((range - m.first) / m.size);
+    if (g < 0 || g >= m.ngates) continue;
+    const dbz = m.raw[g] > 1 ? (m.raw[g] - m.offset) / m.scale : null;
+    samples.push({ h: beamHeight(range, sweep.elev), dbz, elev: sweep.elev });
+  }
+  samples.sort((a, b) => a.h - b.h);
+  const max = samples.reduce((v, x) => (x.dbz !== null && x.dbz > v ? x.dbz : v), -99);
+  let i = samples.length - 1;
+  while (i >= 0 && !(samples[i].dbz >= threshold)) i--;
+  if (i < 0) return { top: null, max: samples.length ? max : null };
+  const lo = samples[i], hi = samples[i + 1];
+  if (!hi) return { top: lo.h, atLeast: true, max }; // still there on the highest beam
+  // interpolate up to the next beam; with no echo there, stop half way
+  const f = hi.dbz === null ? 0.5 : (lo.dbz - threshold) / (lo.dbz - hi.dbz);
+  return { top: lo.h + f * (hi.h - lo.h), max };
 }

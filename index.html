@@ -19,6 +19,7 @@
     <button id="next" title="Next frame (→)">▶</button>
     <select id="panels" title="Panels (P)"><option value="1">1 panel</option><option value="2">2 panel</option><option value="4">4 panel</option></select>
     <button id="btnOptions">Options</button>
+    <button id="btnLightning">⚡ Lightning</button>
     <button id="btnColors">Color tables</button>
     <button id="btnOpen" title="Open a Level 2 or Level 3 file from this device">Open file</button>
     <input id="file" type="file" hidden>
@@ -37,7 +38,13 @@
   <canvas id="gl"></canvas>
   <canvas id="overlay"></canvas>
   <div id="status"></div>
-</main>
+  <div id="legend"></div>
+<aside id="lightning" class="drawer" hidden>
+  <h3>Lightning</h3>
+  <div id="ltgList"></div>
+  <label>GLM window <select id="glmMinutes"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option></select></label>
+  <p class="hint">Checked layers are listed at the bottom right of the map; tap a name there to hide or show it. Flash age: white under 1 min, yellow under 3, orange under 5, then red. CG density covers the CONUS only.</p>
+</aside>
 
 <aside id="options" class="drawer" hidden>
   <h3>Display</h3>
@@ -47,6 +54,9 @@
   <label><input type="checkbox" data-opt="cities"> Cities</label>
   <label><input type="checkbox" data-opt="sites"> Radar sites</label>
   <label><input type="checkbox" data-opt="rings"> Range rings (nm)</label>
+  <h3>Cursor readout</h3>
+  <label><input type="checkbox" data-opt="env"> Model T, Td, Tw and 50 dBZ hail height</label>
+  <label><input type="checkbox" data-opt="fahrenheit"> Temperatures in °F</label>
   <h3>Velocity</h3>
   <label><input type="checkbox" data-opt="dealias"> Dealias V (Level 2)</label>
   <label>Storm motion from <input type="number" data-opt="stormDir" min="0" max="360" step="5">°</label>
@@ -59,6 +69,7 @@
   <label>Min shear (10⁻³/s) <input type="number" data-opt="tdsShear" min="1" max="40" step="1"></label>
   <label>Max beam height (m) <input type="number" data-opt="tdsHeight" min="500" max="8000" step="250"></label>
 </aside>
+</main>
 
 <dialog id="colors">
   <h3>Color tables</h3>

@@ -1,7 +1,7 @@
 // Holds decoded Level II volumes and computes products off the UI thread.
 import { Level2Volume } from './decode/level2.js';
 import { parseLevel3 } from './decode/level3.js';
-import { computeL2, cutsFor, L2_PRODUCTS } from './products/registry.js';
+import { computeL2, cutsFor, echoTop, L2_PRODUCTS } from './products/registry.js';
 import { isValid } from './products/field.js';
 
 const volumes = new Map(); // key -> volume (small LRU)
@@ -30,6 +30,10 @@ const handlers = {
     if (!vol) return { evicted: true };
     volumes.delete(key); volumes.set(key, vol);
     return { field: computeL2(vol, tilt, product, cut, opts) };
+  },
+  column({ key, lat, lon }) {
+    const vol = volumes.get(key);
+    return vol ? { column: echoTop(vol, lat, lon) } : { evicted: true };
   },
   level3({ bytes }) {
     const field = parseLevel3(bytes);

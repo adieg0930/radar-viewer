@@ -2,11 +2,16 @@
 const BUCKETS = {
   l2: 'https://unidata-nexrad-level2.s3.amazonaws.com',
   l3: 'https://unidata-nexrad-level3.s3.amazonaws.com',
+  mrms: 'https://noaa-mrms-pds.s3.amazonaws.com',
+  glm16: 'https://noaa-goes16.s3.amazonaws.com',
+  glm17: 'https://noaa-goes17.s3.amazonaws.com',
+  glm18: 'https://noaa-goes18.s3.amazonaws.com',
+  glm19: 'https://noaa-goes19.s3.amazonaws.com',
 };
-let useProxy = false;
+const useProxy = new Set();
 
 async function request(bucket, path) {
-  if (!useProxy) {
+  if (!useProxy.has(bucket)) {
     try {
       const res = await fetch(`${BUCKETS[bucket]}/${path}`, { cache: 'no-cache' });
       if (!res.ok) throw new Error(`${res.status} from ${bucket} bucket`);
@@ -16,8 +21,8 @@ async function request(bucket, path) {
     }
   }
   const res = await fetch(`proxy/${bucket}/${path}`, { cache: 'no-cache' });
-  if (!res.ok) throw new Error(`Cannot reach the NEXRAD ${bucket} bucket (${res.status})`);
-  useProxy = true;
+  if (!res.ok) throw new Error(`Cannot reach the ${bucket} data bucket (${res.status})`);
+  useProxy.add(bucket);
   return res;
 }
 

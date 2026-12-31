@@ -36,6 +36,7 @@ try:
         pg.on('pageerror', lambda e: errors.append(str(e)))
         pg.on('console', lambda m: errors.append(m.text) if m.type in ('error', 'warning') and 'GPU stall' not in m.text else None)
         pg.route('https://*.s3.amazonaws.com/**', s3)
+        pg.route('https://*.open-meteo.com/**', lambda r: r.fulfill(status=200, body='{}', headers={'Access-Control-Allow-Origin': '*'}))
         base = 'http://localhost:8765/#site=KTLX&time=2013-05-20T20:17Z'
         def ready(extra=1500):
             pg.wait_for_function("() => { const s = window.radarViewer?.state; return s && s.panels.slice(0, s.nPanels).every(p => p.field || p.note) }", timeout=60000)

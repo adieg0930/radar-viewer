@@ -53,7 +53,7 @@ export function parseStatusLog(u8) {
     const type = string(at + 12);
     const line = type && string(type.next);
     if (!line) continue;
-    const m = /^(\w{3}) +(\d+),(\d\d) \[(\d\d):(\d\d):(\d\d)\] >> ?([\s\S]*)$/.exec(line.value.trim());
+    const m = /^(\w{3}) +(\d+),(\d\d) \[(\d\d):(\d\d):(\d\d)\] >> ?([\s\S]*)$/.exec(line.value.replace(/\0+/g, '').trim());
     if (!m) continue;
     out.push({
       time: Date.UTC(2000 + +m[3], months.indexOf(m[1]), +m[2], +m[4], +m[5], +m[6]),

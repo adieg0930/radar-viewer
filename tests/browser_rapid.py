@@ -14,7 +14,7 @@ SITE = CHUNKS[0][20:24].decode()
 N = len(CHUNKS)
 
 def shifted(chunk, ms):
-    """The same chunk with every radial collected `ms` later, to tell replayed scans apart."""
+    """The same chunk with every radial collected `ms` later (or earlier)."""
     head, pos = (chunk[:24], 24) if chunk[:4] == b'AR2V' else (b'', 0)
     out = [head]
     while pos + 4 <= len(chunk):
@@ -24,8 +24,9 @@ def shifted(chunk, ms):
         while at + 28 <= len(data):
             n, kind = struct.unpack('>H', data[at + 12:at + 14])[0], data[at + 15]
             if kind == 31 and n:
-                t = struct.unpack('>I', data[at + 32:at + 36])[0]
-                struct.pack_into('>I', data, at + 32, t + ms)
+                t, day = struct.unpack('>IH', data[at + 32:at + 38])
+                day_new, t_new = divmod(day * 86400000 + t + ms, 86400000)
+                struct.pack_into('>IH', data, at + 32, t_new, day_new)
                 at += 12 + n * 2
             else:
                 at += 2432
@@ -33,14 +34,22 @@ def shifted(chunk, ms):
         out += [struct.pack('>i', len(packed)), packed]
     return b''.join(out)
 
-# the scan before, the current one and the next, ten minutes apart
-SCANS = {1: CHUNKS, 2: [shifted(c, 600000) for c in CHUNKS], 3: [shifted(c, 1200000) for c in CHUNKS[:20]]}
+def first_radial(chunk):
+    size = abs(struct.unpack('>i', chunk[:4])[0])
+    data = bz2.decompress(chunk[4:4 + size])
+    t, day = struct.unpack('>IH', data[32:38])
+    return dt.datetime.fromtimestamp((day - 1) * 86400 + t / 1000, dt.timezone.utc)
 
 now = dt.datetime.now(dt.timezone.utc)
 ago = lambda minutes: now - dt.timedelta(minutes=minutes)
-ARCHIVE = f"{ago(12):%Y/%m/%d}/{SITE}/{SITE}{ago(12):%Y%m%d_%H%M%S}_V06"
+ARCHIVE = f"{ago(18):%Y/%m/%d}/{SITE}/{SITE}{ago(18):%Y%m%d_%H%M%S}_V06"
 # volume numbers wrap after 999; 2 is being written, 3 starts once 2 is complete
-STARTS = {995: ago(50), 996: ago(44), 997: ago(38), 998: ago(31), 999: ago(19), 1: ago(6), 2: ago(1), 3: now}
+STARTS = {995: ago(50), 996: ago(44), 997: ago(38), 998: ago(31), 999: ago(24), 1: ago(12), 2: ago(6), 3: now}
+T0 = first_radial(CHUNKS[1])
+at = lambda when, chunks: [shifted(c, int((when - T0).total_seconds() * 1000)) for c in chunks]
+# the finished volume on hand, the scan before the current one, the current one and the next
+ARCHIVED = at(ago(18), CHUNKS)
+SCANS = {1: at(STARTS[1], CHUNKS), 2: at(STARTS[2], CHUNKS), 3: at(STARTS[3], CHUNKS[:20])}
 t0 = None
 
 def revealed(vol):
@@ -70,7 +79,7 @@ def s3(route):
         if listing:
             k = f'<Contents><Key>{ARCHIVE}</Key></Contents>' if ARCHIVE.startswith(q['prefix'][0]) else ''
             return reply(route, f'<R>{k}</R>')
-        return reply(route, b''.join(CHUNKS))
+        return reply(route, b''.join(ARCHIVED))
     assert host == 'unidata-nexrad-level2-chunks', host
     if t0 is None:
         t0 = time.time()
@@ -124,6 +133,7 @@ try:
                     assert state['time'] >= last['time'] or state['frames'][-1] != last['frames'][-1], 'the picture went back in time'
                 last = state
             pg.wait_for_timeout(500)
+        assert last['frames'] == [f'rapid:{SITE}'], 'rapid scan never took over'
         print('scan 2 chunks fetched:', len([k for k in fetched if f'/2/' in k]), 'of', N, '| scan 3:', len([k for k in fetched if f'{SITE}/3/' in k]),
               '| previous scan:', len([k for k in fetched if f'{SITE}/1/' in k]), '| repeats:', len(fetched) - len(set(fetched)))
         box = pg.locator('#overlay').bounding_box()
@@ -137,8 +147,9 @@ try:
         pg.click('#btnRapid'); pg.wait_for_timeout(2500)
         n = len(fetched); pg.wait_for_timeout(5000)
         print('rapid off:', pg.evaluate(probe)['frames'], '| chunk downloads since:', len(fetched) - n)
-        pg.click('#btnRapid'); pg.wait_for_timeout(5000)
+        pg.click('#btnRapid'); pg.wait_for_timeout(8000)
         print('rapid on again:', pg.evaluate(probe)['frames'])
+        assert pg.evaluate(probe)['frames'][-1] == f'rapid:{SITE}'
         pg.click('#play'); pg.wait_for_timeout(4000); pg.click('#play')
         b.close()
 finally:

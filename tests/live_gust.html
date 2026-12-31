@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Gust and collapse check</title>
+<style>body{background:#000;color:#ddd;margin:8px}pre{white-space:pre-wrap;font-size:12px}</style>
+<pre id="out">working…</pre>
+<script type="module">
+  // Gust estimate and core collapse on real volumes of a past event.
+  // ?site=KIWA&at=33.38,-112.07&times=2024-07-25T03:55Z,2024-07-25T04:15Z
+  import { listL2, listL3, fetchObject } from '../js/data/s3.js';
+  import { StormMonitor, collapses, SCANS } from '../js/storms/monitor.js';
+  import { analyzeStorms, sweepsFor } from '../js/products/registry.js';
+  import { gustField } from '../js/products/column.js';
+  import { parseLevel2 } from '../js/decode/level2.js';
+  import { inverse } from '../js/render/geo.js';
+  import { Hrrr } from '../js/env/hrrr.js';
+  import { heightGrid } from '../js/products/isotherm.js';
+  import { fetchProfile } from '../js/env/profile.js';
+
+  const q = new URLSearchParams(location.search);
+  const site = q.get('site') || 'KIWA';
+  const [lat, lon] = (q.get('at') || '33.38,-112.07').split(',').map(Number);
+  const times = (q.get('times') || '2024-07-25T03:55Z,2024-07-25T04:15Z,2024-07-25T04:35Z').split(',').map((t) => Date.parse(t));
+  const out = document.getElementById('out'), model = new Hrrr(), lines = [`${site}, within 30 km of ${lat},${lon}`];
+  const say = (s) => { lines.push(s); out.textContent = lines.join('\n'); };
+  const hhmm = (t) => new Date(t).toISOString().slice(11, 16);
+  const gusts = new Map(); // volume time -> strongest estimate near the place
+  const kt = (v) => (v === null || v === undefined ? '-' : Math.round(v * 1.943844));
+
+  const monitor = new StormMonitor({
+    list2: listL2, list3: listL3, bytes3: (key) => fetchObject('l3', key),
+    motion: () => ({ dir: 0, spd: 0 }), onChange: () => {},
+    async analyze(key, cells) {
+      let bytes = await fetchObject('l2', key);
+      if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+        bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+      }
+      const vol = parseLevel2(bytes);
+      const iso = await heightGrid(vol.site, vol.time, model, fetchProfile, 0).catch(() => null);
+      const wind = await model.lowWind(vol.site.lat, vol.site.lon, vol.time).catch((e) => { say(`wind: ${e.message}`); return null; });
+      const f = gustField(vol, sweepsFor(vol, 'Z'), wind);
+      let best = 0, where = '';
+      for (let i = 0; i < f.nrays; i++) {
+        const a = (f.az[i] * Math.PI) / 180;
+        for (let g = 0; g < f.ngates; g++) {
+          const v = f.data[i * f.ngates + g];
+          if (v < best) continue;
+          const to = inverse(vol.site.lat, vol.site.lon, lat, lon), r = f.firstGate + g * f.gateSize, b = (to.az * Math.PI) / 180;
+          if (Math.hypot(r * Math.sin(a) - to.s * Math.sin(b), r * Math.cos(a) - to.s * Math.cos(b)) > 30000) continue;
+          best = v; where = `${Math.round(f.az[i])}°/${Math.round(r / 1000)} km`;
+        }
+      }
+      gusts.set(vol.time, `${best ? `${Math.round(best)} kt at ${where}` : 'under 25 kt'}; wind ${wind ? `${kt(wind.speed)} kt` : 'none'}`);
+      return analyzeStorms(vol, cells, iso);
+    },
+  });
+
+  try {
+    const done = new Set();
+    for (const time of times) {
+      await monitor.update(site, time, SCANS);
+      if (monitor.error) say(monitor.error);
+      for (let n = 0; n < monitor.scans.length; n++) {
+        const scan = monitor.scans[n];
+        if (done.has(scan.time)) continue;
+        done.add(scan.time);
+        say(`\n${hhmm(scan.time)}Z gust max ${gusts.get(scan.time)}`);
+        for (const s of scan.storms.filter((x) => x.core && inverse(x.lat, x.lon, lat, lon).s < 30000)) {
+          const c = s.core;
+          say(`  ${s.ident} ${Math.round(inverse(s.lat, s.lon, lat, lon).s / 1000)}km dbz ${s.dbz} vil ${Math.round(c.vil)} top50 ${(c.top50 * 0.00328084).toFixed(1)}${c.open ? '+' : ''} out ${kt(c.outflow)} marc ${kt(c.marc)}`);
+        }
+        const flags = collapses(monitor.scans.slice(0, n + 1)).filter((c) => inverse(c.lat, c.lon, lat, lon).s < 30000);
+        for (const c of flags) say(`  FLAG ${c.ident}${c.falling ? ` core down ${(c.drop * 0.00328084).toFixed(1)} kft, VIL -${Math.round(c.vilDrop)}` : ''}${c.outflow ? ` outflow ${kt(c.outflow)}` : ''}${c.marc ? ` marc ${kt(c.marc)}` : ''}`);
+      }
+    }
+  } catch (e) { say(e.stack || e.message); }
+  say('done');
+</script>

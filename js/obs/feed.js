@@ -1,0 +1,57 @@
+// Decides when to ask the METAR service for data. The service limits how often one address may
+// ask (HTTP 429), so however often the screen redraws, requests are spaced out and failures back off.
+import { metarUrl, parseCsv } from './metar.js';
+
+export const MIN_GAP = 5000; // between any two requests
+export const REFRESH = 5 * 60000; // live data is asked for again after this
+const RETRY = 60000, RETRY_MAX = 10 * 60000;
+
+export class MetarFeed {
+  constructor({ onChange = () => {}, request = (url) => fetch(url), now = () => Date.now() } = {}) {
+    Object.assign(this, { onChange, request, now });
+    this.obs = [];
+    this.have = { nets: [], from: 0, to: 0, at: 0 };
+    this.busy = false;
+    this.error = null; // 'busy' (rate limited), 'unavailable', or null
+    this.failures = 0;
+    this.notBefore = 0;
+  }
+
+  covers({ nets, from, to }) {
+    return nets.every((n) => this.have.nets.includes(n)) && from >= this.have.from && to <= this.have.to;
+  }
+
+  /**
+   * need: {nets: states on screen, fetchNets: states to ask for, from, to (ms)}.
+   * Returns how long to wait (ms) before calling again, or null if nothing is waiting.
+   */
+  async update(need, live) {
+    if (this.busy || !need.nets.length) return null;
+    const stale = live && this.now() - this.have.at >= REFRESH;
+    if (this.covers(need) && !stale) { this.error = null; return null; }
+    const wait = this.notBefore - this.now();
+    if (wait > 0) return wait;
+
+    const req = { nets: need.fetchNets ?? need.nets, from: need.from, to: need.to + 10 * 60000, at: this.now() };
+    this.busy = true;
+    this.onChange();
+    let again = null;
+    try {
+      const res = await this.request(metarUrl(req.nets, req.from, req.to));
+      if (!res.ok) throw Object.assign(new Error(`METAR service error ${res.status}`), { status: res.status });
+      this.obs = parseCsv(await res.text());
+      this.have = req;
+      this.error = null;
+      this.failures = 0;
+      this.notBefore = this.now() + MIN_GAP;
+    } catch (e) {
+      // keep the plots already on screen
+      this.error = e.status === 429 || e.status === 503 ? 'busy' : 'unavailable';
+      again = Math.min(RETRY_MAX, RETRY * 2 ** this.failures++);
+      this.notBefore = this.now() + again;
+    }
+    this.busy = false;
+    this.onChange();
+    return again;
+  }
+}

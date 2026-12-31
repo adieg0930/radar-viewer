@@ -11,7 +11,8 @@ import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/l
 import { fetchProfile, atHeight, levelOf, donavon } from './env/profile.js';
 import { DEFAULT_TABLES, HC_LABELS, HC_CODES } from './color/defaults.js';
 import { measure, intensityOdds } from './tools/couplet.js';
-import { networksFor, metarUrl, parseCsv, latestAt, category } from './obs/metar.js';
+import { networksFor, latestAt, category } from './obs/metar.js';
+import { MetarFeed } from './obs/feed.js';
 import { drawStations } from './obs/plot.js';
 
 const $ = (id) => document.getElementById(id);
@@ -323,8 +324,8 @@ async function show() {
 }
 
 // ---------------------------------------------------------------- METARs
-let metar = { nets: [], from: 0, to: 0, at: 0, obs: [] };
-let metarTimer, metarBusy = false, metarPick = null;
+const metarFeed = new MetarFeed({ onChange: () => { syncLegend(); draw(); } });
+let metarTimer, metarPick = null;
 const metarDrawn = []; // per panel: [{x, y, ob}]
 const METAR_MIN_ZOOM = 5;
 
@@ -333,7 +334,11 @@ function metarNeed() {
   const rect = panelRects()[0];
   const a = unproject(rect, rect.x, rect.y), b = unproject(rect, rect.x + rect.w, rect.y + rect.h);
   const times = state.localFile ? [lightningTime()] : [...state.frames.map((f) => f.time), lightningTime()];
-  return { nets: networksFor([a.lon, b.lat, b.lon, a.lat]), from: Math.min(...times) - 75 * 60000, to: Math.max(...times) };
+  const box = [a.lon, b.lat, b.lon, a.lat], pad = 1.5; // degrees, so a small pan needs no new request
+  return {
+    nets: networksFor(box), fetchNets: networksFor([box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad]),
+    from: Math.min(...times) - 75 * 60000, to: Math.max(...times),
+  };
 }
 
 function queueMetar(delay = 700) {
@@ -342,31 +347,14 @@ function queueMetar(delay = 700) {
 }
 
 async function updateMetar() {
-  if (!state.metar || metarBusy || state.view.zoom < METAR_MIN_ZOOM) { syncLegend(); return; }
-  const need = metarNeed();
-  if (!need.nets.length) return;
-  const stale = state.live && Date.now() - metar.at > 4 * 60000;
-  const covered = need.nets.every((n) => metar.nets.includes(n)) && need.from >= metar.from && need.to <= metar.to;
-  if (covered && !stale && !metar.error) return;
-  metarBusy = true;
   syncLegend();
-  const request = { nets: need.nets, from: need.from, to: need.to + 10 * 60000, at: Date.now() };
-  try {
-    const res = await fetch(metarUrl(request.nets, request.from, request.to));
-    if (!res.ok) throw new Error(`METAR service error ${res.status}`);
-    metar = { ...request, obs: parseCsv(await res.text()) };
-  } catch (e) {
-    // keep what is on screen and try again later
-    metar = { ...metar, error: e.message };
-    status(`METAR: ${e.message}`, true);
-  }
-  // the service asks for no more than about one request a second
-  setTimeout(() => { metarBusy = false; syncLegend(); draw(); queueMetar(metar.error ? 60000 : 0); }, 1200);
-  syncLegend();
-  draw();
+  if (!state.metar || state.view.zoom < METAR_MIN_ZOOM) return;
+  const wait = await metarFeed.update(metarNeed(), state.live);
+  // the view may have moved on while the request was out
+  queueMetar(wait ?? (metarFeed.covers(metarNeed()) ? 60000 : 700));
 }
 
-const metarNow = () => (state.view.zoom < METAR_MIN_ZOOM ? [] : latestAt(metar.obs, lightningTime()));
+const metarNow = () => (state.view.zoom < METAR_MIN_ZOOM ? [] : latestAt(metarFeed.obs, lightningTime()));
 
 function drawMetars(rect, index) {
   metarDrawn[index] = state.metar ? drawStations(ctx, rect, metarNow(), (lon, lat) => project(rect, lon, lat),
@@ -430,8 +418,10 @@ async function updateLightning() {
 
 function metarChip() {
   const b = document.createElement('button');
-  const shown = state.view.zoom < METAR_MIN_ZOOM ? 'zoom in' : metarBusy && !metar.obs.length ? 'loading…'
-    : metar.error ? 'unavailable' : `${metarNow().length} stations`;
+  const { obs, busy, error } = metarFeed;
+  const count = `${metarNow().length} stations`;
+  const shown = state.view.zoom < METAR_MIN_ZOOM ? 'zoom in' : busy && !obs.length ? 'loading…'
+    : error ? `${obs.length ? `${count} · ` : ''}${error === 'busy' ? 'server busy, retrying' : 'unavailable'}` : count;
   b.textContent = `METAR · ${shown}`;
   b.title = 'Tap to hide';
   b.onclick = () => setMetar(false);
@@ -1344,7 +1334,7 @@ async function init() {
     if (due && state.live && !state.playing && !state.localFile && !document.hidden) loadTimeline(true);
   }, 20000);
   setInterval(() => { if (state.live && !state.playing && !document.hidden && state.ltg.some((l) => l.visible)) updateLightning(); }, 20000);
-  setInterval(() => { if (state.live && !document.hidden) queueMetar(0); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) queueMetar(); });
   queueMetar();
 }
 

@@ -79,6 +79,8 @@ wind barb (kt), gust, visibility and weather, sea level pressure (or altimeter),
 coloured by flight category. Tap a station for the raw report. **Options → METAR → Plot size** scales the plots.
 Data is from the Iowa Environmental Mesonet ASOS service (US stations, routine and special reports);
 stations are thinned to avoid overlap and appear from zoom 5.
+The service limits how often it can be asked, so requests are spaced out; if it refuses one, the legend says
+"server busy, retrying", plots already on screen stay, and the viewer waits a minute or more before trying again.
 
 ## Couplet readout
 

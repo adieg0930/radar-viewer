@@ -164,6 +164,25 @@ Where the values come from:
 
 `tests/live_scan.html?site=KPAH` shows the tables alone, without the map.
 
+## Storm overlays (experimental)
+
+Two buttons add storm-by-storm analysis. Storm positions, IDs and motion come from the radar's own storm table (NCR); everything else
+from Level II. Neither overlay has been verified against a set of past events, and neither is a tornado or severe-weather forecast.
+
+**Inflow** draws an arrow from the centre of the heavy rain (high KDP, green dot) to the centre of the big drops (high ZDR, pink dot) on
+the lowest tilt, with a dashed white arrow for storm motion. The number is the angle of the arrow clockwise from the motion: near +90°
+means the big drops sit to the right of the storm's track. Loeffler and Kumjian (2018) and Loeffler et al. (2020) found separations
+closer to 90° in tornadic supercells than in nontornadic ones, which tended toward parallel. The arrow colour (red within 30° of 90°,
+yellow within 60°, grey otherwise) is a display choice of this viewer, **not** a published cutoff. The research covers supercells near the
+radar; a dashed arrow marks a storm with no detected rotation, and "?" one whose motion is an average of the other storms. Storms beyond
+100 km get no arrow.
+
+**Updraft** tags each storm with the depth of its ZDR column (ZDR of 1 dB or more reaching above the 0 °C level, from the model) and the
+change since the scan before, with bars for the last four scans. A growing column is a sign of a strengthening updraft. It is a weak
+predictor of tornadoes. "≥" means the column was still there on the highest beam. The **ZDR col** product maps the same depth.
+
+The first use reads up to four volumes (tens of MB), then one for each new scan.
+
 ## Color tables
 
 **Color tables** accepts GRLevelX `.pal` files (`Color`, `Color4`, `SolidColor`, `RF`,

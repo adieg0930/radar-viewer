@@ -27,6 +27,8 @@
     <button id="btnAlerts" title="Watches, warnings, advisories and flood products">⚠ Warnings</button>
     <button id="btnMetar" title="Surface observations; tap a station for its report">METAR</button>
     <button id="btnScan" title="SCAN storm cell and mesocyclone tables">SCAN</button>
+    <button id="btnInflow" title="Arrow from the heavy rain (KDP) to the big drops (ZDR) in each storm">Inflow</button>
+    <button id="btnPulse" title="ZDR column depth of each storm and how it is changing">Updraft</button>
     <button id="btnColors">Color tables</button>
     <button id="btnOpen" title="Open a Level 2 or Level 3 file from this device">Open file</button>
     <input id="file" type="file" hidden>
@@ -161,6 +163,9 @@
       'js/scan/ui.js',
       'js/scan/unwarned.js',
       'js/scan/window.js',
+      'js/storms/analysis.js',
+      'js/storms/draw.js',
+      'js/storms/monitor.js',
       'js/tools/couplet.js',
       'js/vendor/jsfive.js',
       'js/warn/feed.js',

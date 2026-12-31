@@ -3,6 +3,8 @@ import { mercX, mercY, invX, invY, inverse, destination, slantRange } from './re
 import { splitRecords } from './decode/level2.js';
 import { rpcWorker } from './data/rpc.js';
 import { listL2, listL3, latest, fetchObject, keyTime } from './data/s3.js';
+import { StormMonitor, pulses, SCANS } from './storms/monitor.js';
+import { drawInflow, drawPulse } from './storms/draw.js';
 import { RapidScan } from './data/rapid.js';
 import { zFields, zMoment } from './data/ztime.js';
 import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
@@ -49,6 +51,8 @@ const state = {
   localFile: null,
   rapid: store.get('rapid', true), // live Level 2 tilt by tilt
   ltg: store.get('ltg', []), // loaded lightning layers: [{id, visible}]
+  inflow: store.get('inflow', false), // storm overlays
+  pulse: store.get('pulse', false),
   glmMinutes: store.get('glmMinutes', 5),
   metar: store.get('metar', false),
   alerts: { on: true, off: [], ...store.get('alerts', {}) }, // warnings layer: on/off and hidden groups
@@ -113,16 +117,21 @@ function getFile(bucket, key) {
 
 const gunzip = async (u8) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 
+/** Read a volume file and give it to an engine; returns its summary. */
+async function addVolume(to, key) {
+  let bytes = await getFile('l2', key);
+  if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
+  const { header, records } = splitRecords(bytes);
+  const out = await Promise.all(records.map((r, i) => (r.compressed
+    ? bzPool[i % bzPool.length]({ bytes: r.data.slice() })
+    : Promise.resolve(r.data.slice()))));
+  return to({ type: 'addVolume', args: { key, header, records: out } }, out.map((o) => o.buffer));
+}
+
 function loadVolume(key) {
   return once(`vol:${key}`, async () => {
     status(`Loading ${key.split('/').pop()}…`);
-    let bytes = await getFile('l2', key);
-    if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
-    const { header, records } = splitRecords(bytes);
-    const out = await Promise.all(records.map((r, i) => (r.compressed
-      ? bzPool[i % bzPool.length]({ bytes: r.data.slice() })
-      : Promise.resolve(r.data.slice()))));
-    const summary = await engine({ type: 'addVolume', args: { key, header, records: out } }, out.map((o) => o.buffer));
+    const summary = await addVolume(engine, key);
     summaries.set(key, summary);
     status('');
     return summary;
@@ -347,7 +356,7 @@ async function show() {
       if (token !== showToken) return;
       panel.field = f;
       panel.note = !f ? `${short(panel.product)}: not available` : panel.product === 'TDS' && !f.gates ? 'No debris signature found'
-        : f.iso && !f.gates ? bare(f.iso) : '';
+        : f.iso && !f.gates ? (f.kind === 'ZDRC' && f.iso.h.some(Number.isFinite) ? 'No ZDR columns' : bare(f.iso)) : '';
     } catch (e) {
       if (token !== showToken) return;
       panel.field = null; panel.note = `${short(panel.product)}: ${e.message}`;
@@ -362,6 +371,7 @@ async function show() {
   queueReadout();
   queueMetar();
   queueScan();
+  queueStorms();
   queueAlerts();
   await updateLightning();
 }
@@ -546,6 +556,83 @@ function showAlerts(lon, lat) {
   box.scrollTop = 0;
 }
 
+// ---------------------------------------------------------------- storm overlays
+let stormEngine = null; // its own worker, so older volumes do not push out the ones on screen
+const storms = new StormMonitor({
+  list2: listL2,
+  list3: listL3,
+  bytes3: (key) => fetchObject('l3', key),
+  motion: () => ({ dir: state.opts.stormDir, spd: state.opts.stormSpeed }),
+  onChange: () => { syncLegend(); draw(); },
+  async analyze(key, cells) {
+    stormEngine ??= rpcWorker(new URL('./worker.js', import.meta.url));
+    const summary = await addVolume(stormEngine, key);
+    const iso = await heightGrid(summary.site, summary.time, model, fetchProfile, 0).catch(() => null);
+    const r = await stormEngine({ type: 'storms', args: { key, storms: cells, iso } });
+    if (r.evicted) throw new Error('volume dropped, trying again');
+    return r.result;
+  },
+});
+let stormTimer;
+function queueStorms(delay = 600) {
+  clearTimeout(stormTimer);
+  if (!(state.inflow || state.pulse) || state.playing || state.localFile) return;
+  stormTimer = setTimeout(() => {
+    const newest = state.live && state.frame >= state.frames.length - 1;
+    const time = newest ? Date.now() : state.frames[state.frame]?.time ?? endTime();
+    storms.update(state.site, time, state.pulse ? SCANS : 1);
+    syncLegend(); draw();
+  }, delay);
+}
+/** The analysis to draw over the frame on screen: none if it is from another time. */
+function stormScans() {
+  const time = state.panels[0].field?.time;
+  if (storms.site !== state.site || state.localFile || !time) return [];
+  return storms.scans.filter((s) => s.time <= time + 120000 && time - s.time < 1200000);
+}
+function setStorms(which, on) {
+  state[which] = on;
+  store.set(which, on);
+  syncStormButtons();
+  if (which === 'pulse') storms.request = '';
+  syncLegend(); draw(); queueStorms(0);
+}
+function syncStormButtons() {
+  $('btnInflow').classList.toggle('on', state.inflow);
+  $('btnPulse').classList.toggle('on', state.pulse);
+}
+function stormChips() {
+  const last = stormScans().at(-1);
+  const at = last ? `${new Date(last.time).toISOString().slice(11, 16)}Z` : '';
+  const trouble = storms.error || (storms.busy ? 'loading…' : last ? '' : 'none for this frame');
+  const chip = (which, text) => {
+    const b = document.createElement('button');
+    b.id = `chip-${which}`;
+    b.textContent = text;
+    b.title = 'Tap to hide';
+    b.onclick = () => setStorms(which, false);
+    return b;
+  };
+  const chips = [];
+  if (state.inflow) {
+    const n = last ? last.storms.filter((s) => s.inflow).length : 0;
+    chips.push(chip('inflow', `Inflow · ${last ? `${n} storm${n === 1 ? '' : 's'} · ${at}` : ''}${trouble ? `${last ? ' · ' : ''}${trouble}` : ''}`));
+  }
+  if (state.pulse) {
+    const n = stormScans().length;
+    chips.push(chip('pulse', `Updraft · ${last ? `${at} · ${n} scan${n === 1 ? '' : 's'}` : ''}${trouble ? `${last ? ' · ' : ''}${trouble}` : ''}`));
+  }
+  return chips;
+}
+function drawStorms(rect) {
+  const scans = stormScans();
+  if (!scans.length) return;
+  const at = (lon, lat) => project(rect, lon, lat);
+  const taken = []; // the two overlays keep their labels off each other
+  if (state.inflow) drawInflow(ctx, rect, scans.at(-1).storms, at, taken);
+  if (state.pulse) drawPulse(ctx, rect, pulses(scans), at, taken);
+}
+
 // SCAN tables follow the frame on screen; live, they take the newest storm data
 const scan = createScan({
   warnings: (time, live) => alertFeed.at(live ? Date.now() : time, live),
@@ -661,7 +748,7 @@ function syncLegend() {
     };
     return b;
   });
-  $('legend').replaceChildren(...chips, ...(state.metar ? [metarChip()] : []), ...(state.alerts.on ? [alertChip()] : []));
+  $('legend').replaceChildren(...chips, ...stormChips(), ...(state.metar ? [metarChip()] : []), ...(state.alerts.on ? [alertChip()] : []));
 }
 
 function buildLightningMenu() {
@@ -867,6 +954,7 @@ function render() {
     if (o.rings) drawRings(rect, panel);
     if (o.sites) drawSites(rect);
     scan.draw(ctx, rect, (lon, lat) => project(rect, lon, lat));
+    drawStorms(rect);
     drawCouplet(rect, i);
     drawLegend(rect, panel, colors);
     drawCursor(rect, panel, colors, i);
@@ -937,7 +1025,7 @@ function drawRings(rect, panel) {
   for (let az = 0; az < 360; az += 30) path([[c.lat, c.lon], destination(c.lat, c.lon, az, 120 * 1852)]);
 }
 
-const UNIT = { REF: 'dBZ', VEL: 'kt', SRV: 'kt', SW: 'kt', ZDR: 'dB', RHO: '', PHI: '°', KDP: '°/km', ROT: '×10⁻³/s', NROT: '', DIV: '×10⁻³/s', TDS: 'CC', HC: '', EET: 'kft', VIL: 'kg/m²', PRECIP: 'in' };
+const UNIT = { REF: 'dBZ', VEL: 'kt', SRV: 'kt', SW: 'kt', ZDR: 'dB', RHO: '', PHI: '°', KDP: '°/km', ROT: '×10⁻³/s', NROT: '', DIV: '×10⁻³/s', TDS: 'CC', ZDRC: 'kft', HC: '', EET: 'kft', VIL: 'kg/m²', PRECIP: 'in' };
 const unitLabel = (c) => (['RHO', 'TDS', 'HC'].includes(c.kind) ? '' : c.table.units || UNIT[c.kind] || '');
 
 function drawLegend(rect, panel, colors) {
@@ -1233,6 +1321,7 @@ function stop() {
   state.playing = false;
   $('play').textContent = '▶ Loop';
   $('play').classList.remove('on');
+  queueStorms();
 }
 async function play() {
   if (state.playing) return stop();
@@ -1441,6 +1530,9 @@ function wireUi() {
   };
   $('coupletClear').onclick = clearCouplet;
   $('btnScan').onclick = () => { setScan(!scan.isOpen()); $('btnScan').blur(); };
+  $('btnInflow').onclick = () => { setStorms('inflow', !state.inflow); $('btnInflow').blur(); };
+  $('btnPulse').onclick = () => { setStorms('pulse', !state.pulse); $('btnPulse').blur(); };
+  syncStormButtons();
   $('btnMetar').classList.toggle('on', state.metar);
   $('btnMetar').onclick = () => setMetar(!state.metar);
   $('metarText').onclick = () => { metarPick = null; draw(); };
@@ -1613,9 +1705,10 @@ async function init() {
   }, 20000);
   setInterval(() => { if (state.live && !state.playing && !document.hidden && state.ltg.some((l) => l.visible)) updateLightning(); }, 20000);
   setInterval(() => { if (state.live && !document.hidden) queueScan(); }, 30000);
+  setInterval(() => { if (state.live && !state.playing && !document.hidden) queueStorms(); }, 30000);
   setInterval(preloadModel, 3000); // costs nothing once the squares are in memory
   setInterval(() => { if (state.live && !state.playing && !document.hidden) queueAlerts(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); queueAlerts(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); queueStorms(); queueAlerts(); } });
   queueAlerts();
   queueMetar();
 }

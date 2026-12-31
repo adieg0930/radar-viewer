@@ -135,6 +135,15 @@ Color: 0.2 255 255 255
 Color: 0.5 255 0 255
 Color: 0.7 200 0 120
 Color: 0.82 140 0 70`,
+  ZDRC: `Units: kft
+Step: 2
+SolidColor: 1 70 130 180
+SolidColor: 2 0 190 200
+SolidColor: 4 0 200 0
+SolidColor: 6 250 230 0
+SolidColor: 8 255 140 0
+SolidColor: 10 230 0 0
+SolidColor: 13 255 0 255`,
   HC: `Units: class
 SolidColor: 10 156 156 156
 SolidColor: 20 118 118 118

@@ -108,6 +108,22 @@ point B. Drag either marker to fine tune it; a third right-click starts over and
 Model data starts in March 2021. Turn the readout off, or switch to °F, in Options.
 Open-Meteo is free for non-commercial use only and limits request rates.
 
+## Warnings and CWAs
+
+**⚠ Warnings** draws tornado, severe thunderstorm, flash flood and marine warnings,
+tornado and severe watches, special weather statements, and flood warnings,
+advisories and watches. They follow the time on screen. Tap inside one for its
+details; storm-based warnings and statements also offer the full text. Data comes
+from the Iowa Environmental Mesonet and is not a substitute for official NWS alerts.
+
+**Options → CWA boundaries** turns the county warning area outlines on or off.
+The boundaries are the NWS November 2020 set, so a recent change may be missing.
+
+In the SCAN window, **CWA Filter** keeps only storms inside the radar office's
+area (or the one picked in Options), and **Unwarned** colors the ID of storms that
+meet your criteria and have no warning: magenta for tornado, yellow for severe.
+The starting thresholds are this viewer's own, not an office's AWIPS settings.
+
 ## SCAN tables
 
 **SCAN** opens the storm CELL and MESO tables under the map, laid out like AWIPS SCAN: the same

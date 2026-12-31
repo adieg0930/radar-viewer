@@ -21,6 +21,7 @@
     <select id="panels" title="Panels (P)"><option value="1">1 panel</option><option value="2">2 panel</option><option value="4">4 panel</option></select>
     <button id="btnOptions">Options</button>
     <button id="btnLightning">⚡ Lightning</button>
+    <button id="btnAlerts" title="Watches, warnings, advisories and flood products">⚠ Warnings</button>
     <button id="btnMetar" title="Surface observations; tap a station for its report">METAR</button>
     <button id="btnScan" title="SCAN storm cell and mesocyclone tables">SCAN</button>
     <button id="btnColors">Color tables</button>
@@ -42,6 +43,7 @@
   <canvas id="overlay"></canvas>
   <div id="status"></div>
   <div id="legend"></div>
+  <div id="alertText" hidden></div>
   <div id="metarText" title="Tap to close" hidden></div>
   <section id="couplet" hidden>
     <header><h3>Couplet Readout</h3><button id="coupletClear" title="Clear (Esc)">Clear ✕</button></header>
@@ -54,6 +56,13 @@
   <p class="hint">Checked layers are listed at the bottom right of the map; tap a name there to hide or show it. Flash age: white under 1 min, yellow under 3, orange under 5, then red. CG density covers the CONUS only.</p>
 </aside>
 
+<aside id="alerts" class="drawer" hidden>
+  <h3>Warnings</h3>
+  <label><input type="checkbox" id="alertsOn"> Show on the map</label>
+  <div id="alertList"></div>
+  <p class="hint">They follow the time on screen. Solid lines are warning polygons; shaded outlines are county or zone products. Tap inside one for details. Data: Iowa Environmental Mesonet; for decisions that matter, check weather.gov.</p>
+</aside>
+
 <aside id="options" class="drawer" hidden>
   <h3>Display</h3>
   <label><input type="checkbox" data-opt="smooth"> Smooth radar</label>
@@ -62,6 +71,8 @@
   <label><input type="checkbox" data-opt="cities"> Cities</label>
   <label><input type="checkbox" data-opt="sites"> Radar sites</label>
   <label><input type="checkbox" data-opt="rings"> Range rings (nm)</label>
+  <label><input type="checkbox" data-opt="cwa"> CWA boundaries</label>
+  <label>SCAN CWA Filter uses <select id="homeCwa"><option value="">Radar’s office</option></select></label>
   <h3>METAR</h3>
   <label>Plot size <input type="range" data-opt="metarSize" min="60" max="300" step="10"></label>
   <p class="hint">Turn plots on with the METAR button. °F and knots; circle color is flight category (green VFR, blue MVFR, red IFR, magenta LIFR).</p>
@@ -134,12 +145,16 @@
       'js/render/gl.js',
       'js/scan/data.js',
       'js/scan/env.js',
+      'js/scan/header.js',
       'js/scan/products.js',
       'js/scan/tables.js',
       'js/scan/trend.js',
-      'js/scan/ui.js', 'js/scan/header.js',
+      'js/scan/ui.js',
+      'js/scan/unwarned.js',
       'js/tools/couplet.js',
       'js/vendor/jsfive.js',
+      'js/warn/feed.js',
+      'js/warn/layer.js',
       'js/worker.js',
     ];
     await Promise.all(files.map((f) => fetch(f, { cache: 'no-cache' }).catch(() => {})));

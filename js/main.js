@@ -15,6 +15,8 @@ import { networksFor, latestAt, category } from './obs/metar.js';
 import { MetarFeed } from './obs/feed.js';
 import { drawStations } from './obs/plot.js';
 import { createScan } from './scan/ui.js';
+import { AlertFeed, GROUPS, covers, shapeIndex, productText } from './warn/feed.js';
+import { drawAlerts, colorOf } from './warn/layer.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -23,7 +25,7 @@ const store = {
 };
 
 const DEFAULT_OPTS = { smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
-  env: true, fahrenheit: false, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500 };
+  env: true, fahrenheit: false, cwa: true, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500 };
 
 const state = {
   site: store.get('site', 'KPAH'),
@@ -46,6 +48,8 @@ const state = {
   ltg: store.get('ltg', []), // loaded lightning layers: [{id, visible}]
   glmMinutes: store.get('glmMinutes', 5),
   metar: store.get('metar', false),
+  alerts: { on: true, off: [], ...store.get('alerts', {}) }, // warnings layer: on/off and hidden groups
+  homeCwa: store.get('homeCwa', ''), // '' follows the radar
 };
 const ltgData = {}; // id -> latest result for the displayed frame
 
@@ -322,6 +326,7 @@ async function show() {
   queueReadout();
   queueMetar();
   queueScan();
+  queueAlerts();
   await updateLightning();
 }
 
@@ -358,8 +363,153 @@ async function updateMetar() {
 
 const metarNow = () => (state.view.zoom < METAR_MIN_ZOOM ? [] : latestAt(metarFeed.obs, lightningTime()));
 
+// ---------------------------------------------------------------- warnings and CWAs
+let cwas = []; // [{wfo, name, rings, box}]
+let shapesPromise = null;
+const alertFeed = new AlertFeed({
+  shapes: () => {
+    shapesPromise ??= Promise.all([loadJson('county_names.json'), loadJson('zones.json')]).then(([c, z]) => shapeIndex(c, z))
+      .catch((e) => { shapesPromise = null; throw e; });
+    return shapesPromise;
+  },
+});
+let alertData = { alerts: [], failed: [], time: null };
+let alertToken = 0, alertTimer;
+
+/** The CWA used by the SCAN filter: the chosen one, else the radar's. */
+function homeCwa(siteId = state.site) {
+  if (state.homeCwa) return cwas.find((c) => c.wfo === state.homeCwa);
+  const s = sites.find((x) => x.id === siteId);
+  return s && cwas.find((c) => covers(c, s.lon, s.lat));
+}
+/** true / false, or null while it cannot be told. */
+function inCwa(siteId, lon, lat) {
+  const area = homeCwa(siteId);
+  return area ? covers(area, lon, lat) : null;
+}
+function cwaOutlines(data) {
+  cwas = data.map(([wfo, name, rings]) => {
+    const box = rings.flat().reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
+    return { wfo, name, rings, box };
+  });
+  $('homeCwa').replaceChildren(new Option('Radar’s office', ''), ...cwas.map((c) => new Option(`${c.wfo} · ${c.name}`, c.wfo)));
+  $('homeCwa').value = state.homeCwa;
+  map.addLayer('cwa', data.flatMap((c) => c[2]), [1, 0.62, 0.15, 0.95], true);
+}
+
+/** Warnings match the frame on screen, or now at the live end. */
+function alertMoment() {
+  const live = state.live && !state.localFile && !state.playing && state.frame >= state.frames.length - 1;
+  if (live) return { time: Date.now(), live };
+  return { time: state.panels[0].field?.time ?? state.frames[state.frame]?.time ?? (state.live ? Date.now() : state.time), live };
+}
+function queueAlerts(delay = 0) {
+  clearTimeout(alertTimer);
+  if (state.alerts.on) alertTimer = setTimeout(updateAlerts, delay);
+}
+async function updateAlerts() {
+  const token = ++alertToken;
+  const { time, live } = alertMoment();
+  const result = await alertFeed.at(time, live);
+  if (token !== alertToken) return;
+  alertData = { ...result, time };
+  syncLegend();
+  draw();
+}
+
+const hiddenGroups = () => new Set(state.alerts.off);
+const shownAlerts = () => (state.alerts.on ? alertData.alerts.filter((a) => !state.alerts.off.includes(a.group)) : []);
+
+function viewBounds(rect) {
+  const nw = unproject(rect, rect.x, rect.y), se = unproject(rect, rect.x + rect.w, rect.y + rect.h);
+  return [nw.lon, se.lat, se.lon, nw.lat];
+}
+
+function alertChip() {
+  const b = document.createElement('button');
+  b.id = 'alertChip';
+  const view = viewBounds(panelRects()[0]);
+  const near = shownAlerts().filter((a) => a.box[2] >= view[0] && a.box[0] <= view[2] && a.box[3] >= view[1] && a.box[1] <= view[3]);
+  const counts = GROUPS.map((g) => [g.short, near.filter((a) => a.group === g.id).length]).filter(([, n]) => n).reverse();
+  const { failed, time } = alertData;
+  b.textContent = `⚠ ${time === null ? 'loading…' : counts.length ? counts.map(([s, n]) => `${n} ${s}`).join(' · ') : 'none in view'}${failed.length ? ' · some unavailable' : ''}`;
+  b.title = failed.length ? `Could not read: ${failed.join(', ')}. Tap to hide warnings` : 'Tap to hide warnings';
+  b.onclick = () => setAlerts(false);
+  return b;
+}
+
+function saveAlerts() {
+  store.set('alerts', state.alerts);
+  syncAlertMenu();
+  syncLegend();
+  draw();
+}
+function setAlerts(on) {
+  state.alerts.on = on;
+  $('alertText').hidden = true;
+  saveAlerts();
+  queueAlerts();
+}
+function syncAlertMenu() {
+  $('alertsOn').checked = state.alerts.on;
+  $('btnAlerts').classList.toggle('on', state.alerts.on);
+  for (const box of $('alertList').querySelectorAll('input')) box.checked = !state.alerts.off.includes(box.value);
+}
+function buildAlertMenu() {
+  $('alertList').replaceChildren(...[...GROUPS].reverse().map((g) => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = g.id;
+    box.onchange = () => {
+      state.alerts.off = state.alerts.off.filter((id) => id !== g.id);
+      if (!box.checked) state.alerts.off.push(g.id);
+      saveAlerts();
+    };
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.style.borderColor = g.color;
+    label.append(box, ' ', swatch, g.name);
+    return label;
+  }));
+  $('alertsOn').onchange = (e) => setAlerts(e.target.checked);
+  syncAlertMenu();
+}
+
+const clock = (t) => (Number.isFinite(t) ? `${new Date(t).toISOString().slice(5, 16).replace('T', ' ')}Z (${new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })})` : '—');
+/** What covers a tapped point. */
+function showAlerts(lon, lat) {
+  const box = $('alertText');
+  const hits = shownAlerts().filter((a) => covers(a, lon, lat)).reverse();
+  box.hidden = !hits.length;
+  if (!hits.length) return;
+  const el = (tag, textContent, props = {}) => Object.assign(document.createElement(tag), { textContent, ...props });
+  const items = hits.flatMap((a) => {
+    const nodes = [el('h4', `${a.label} · ${a.wfo}`), el('div', `Until ${clock(a.expire)}`)];
+    nodes[0].style.color = colorOf(a);
+    if (a.tags.length) nodes.push(el('div', a.tags.join(' · ')));
+    if (a.areas.length) nodes.push(el('div', a.areas.slice(0, 30).join(', ') + (a.areas.length > 30 ? ` +${a.areas.length - 30} more` : '')));
+    if (a.productId) {
+      const more = el('button', 'Full text');
+      more.onclick = async () => {
+        more.disabled = true;
+        try {
+          const text = await productText(a.productId);
+          more.replaceWith(el('pre', text.replace(/[\x00-\x08\x0b-\x1f]/g, '').replace(/\n{3,}/g, '\n\n').trim()));
+        } catch { more.textContent = 'Text unavailable, tap to retry'; more.disabled = false; }
+      };
+      nodes.push(more);
+    }
+    return nodes;
+  });
+  box.replaceChildren(el('button', '✕', { className: 'close', title: 'Close', onclick: () => { box.hidden = true; } }), ...items);
+  box.scrollTop = 0;
+}
+
 // SCAN tables follow the frame on screen; live, they take the newest storm data
 const scan = createScan({
+  warnings: (time, live) => alertFeed.at(live ? Date.now() : time, live),
+  inCwa: (site, lon, lat) => inCwa(site, lon, lat),
   parent: stage,
   onSelect: (row) => {
     state.view.cx = mercX(row.lon); state.view.cy = mercY(row.lat);
@@ -472,7 +622,7 @@ function syncLegend() {
     };
     return b;
   });
-  $('legend').replaceChildren(...chips, ...(state.metar ? [metarChip()] : []));
+  $('legend').replaceChildren(...chips, ...(state.metar ? [metarChip()] : []), ...(state.alerts.on ? [alertChip()] : []));
 }
 
 function buildLightningMenu() {
@@ -611,11 +761,13 @@ function zoomAt(x, y, dz) {
   state.view.cy = before.wy - (y - rect.y - rect.h / 2) / worldPx();
   viewChanged();
 }
-let saveTimer;
+let saveTimer, chipTimer;
 function viewChanged() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => store.set('view', state.view), 400);
   if (state.metar) queueMetar();
+  clearTimeout(chipTimer);
+  if (state.alerts.on) chipTimer = setTimeout(syncLegend, 300); // counts follow the view
   draw();
 }
 
@@ -640,6 +792,7 @@ function render() {
   if (L.counties) L.counties.visible = o.counties && z >= 5;
   if (L.roads) L.roads.visible = o.roads && z >= 6.5;
   if (L.interstates) L.interstates.visible = o.roads && z >= 5;
+  if (L.cwa) L.cwa.visible = o.cwa;
   map.clear();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
@@ -653,6 +806,7 @@ function render() {
     for (const l of state.ltg) {
       if (l.visible) drawLightning(ctx, rect, ltgData[l.id], (lon, lat) => project(rect, lon, lat), state.view.zoom);
     }
+    if (state.alerts.on) drawAlerts(ctx, alertData.alerts, hiddenGroups(), viewBounds(rect), (lon, lat) => project(rect, lon, lat));
     drawCities(rect);
     drawMetars(rect, i);
     if (o.rings) drawRings(rect, panel);
@@ -1151,16 +1305,26 @@ function wireUi() {
   $('tiltUp').onclick = () => stepTilt(1);
   $('tiltDown').onclick = () => stepTilt(-1);
   $('cut').onchange = (e) => { state.cut = +e.target.value; show(); };
-  $('btnOptions').onclick = () => { $('lightning').hidden = true; $('options').hidden = !$('options').hidden; };
-  $('btnLightning').onclick = () => { $('options').hidden = true; $('lightning').hidden = !$('lightning').hidden; };
+  const drawers = ['options', 'lightning', 'alerts'];
+  const toggle = (name) => () => { for (const id of drawers) $(id).hidden = id === name ? !$(id).hidden : true; };
+  $('btnOptions').onclick = toggle('options');
+  $('btnLightning').onclick = toggle('lightning');
+  $('btnAlerts').onclick = toggle('alerts');
   buildLightningMenu();
+  buildAlertMenu();
+  $('homeCwa').onchange = (e) => {
+    state.homeCwa = e.target.value;
+    store.set('homeCwa', state.homeCwa);
+    scan.redraw();
+    draw();
+  };
   syncLegend();
   for (const el of document.querySelectorAll('[data-opt]')) {
     el.onchange = () => {
       const k = el.dataset.opt;
       state.opts[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
       store.set('opts', state.opts);
-      if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize'].includes(k)) { draw(); queueReadout(); } else show();
+      if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };
   }
   $('stormFromRadar').onclick = stormFromRadar;
@@ -1253,6 +1417,7 @@ function wirePointer() {
     }
     $('options').hidden = true;
     $('lightning').hidden = true;
+    $('alerts').hidden = true;
   };
   overlay.onpointermove = (e) => {
     const [x, y] = local(e);
@@ -1304,8 +1469,13 @@ function wirePointer() {
     }
     if (i !== state.active) { state.active = i; syncProductUi(); syncTiltUi(); }
     const reach = e.pointerType === 'touch' ? 24 : 12;
-    if (hit || scan.pick(x, y, (lon, lat) => project(rect, lon, lat), reach)) metarPick = null;
-    else pickMetar(x, y, i, reach * Math.max(1, state.opts.metarSize / 100));
+    let taken = !!hit;
+    if (hit || scan.pick(x, y, (lon, lat) => project(rect, lon, lat), reach)) { metarPick = null; taken = true; }
+    else taken = pickMetar(x, y, i, reach * Math.max(1, state.opts.metarSize / 100));
+    // a tap on open map lists the watches and warnings there; a second one closes the list
+    const { lon, lat } = unproject(rect, x, y);
+    if (taken || !$('alertText').hidden) $('alertText').hidden = true;
+    else showAlerts(lon, lat);
     if (hit && (hit.id !== state.site || state.localFile)) setSite(hit.id, false);
     setCursor(x, y);
     draw();
@@ -1351,8 +1521,8 @@ async function init() {
   // map layers arrive independently of radar data
   const layer = (file, add) => loadJson(file).then((d) => { add(d); draw(); }).catch((e) => status(e.message, true));
   const order = () => {
-    const { counties, roads, interstates, states } = map.layers;
-    map.layers = Object.fromEntries(Object.entries({ counties, roads, interstates, states }).filter(([, v]) => v));
+    const { counties, roads, interstates, states, cwa } = map.layers;
+    map.layers = Object.fromEntries(Object.entries({ counties, roads, interstates, states, cwa }).filter(([, v]) => v));
   };
   layer('counties.json', (d) => { map.addLayer('counties', d, [0.55, 0.5, 0.42, 0.55]); order(); });
   layer('states.json', (d) => { map.addLayer('states', d, [0.95, 0.95, 0.95, 0.85], true); order(); });
@@ -1362,6 +1532,8 @@ async function init() {
     order();
   });
   layer('cities.json', (d) => { cities = d; });
+  layer('cwa.json', (d) => { cwaOutlines(d); order(); scan.redraw(); });
+  syncLegend();
 
   await loadTimeline();
   // Level 3 tilts are separate files, so rapid mode just looks for them more often
@@ -1372,7 +1544,9 @@ async function init() {
   }, 20000);
   setInterval(() => { if (state.live && !state.playing && !document.hidden && state.ltg.some((l) => l.visible)) updateLightning(); }, 20000);
   setInterval(() => { if (state.live && !document.hidden) queueScan(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); } });
+  setInterval(() => { if (state.live && !state.playing && !document.hidden) queueAlerts(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); queueAlerts(); } });
+  queueAlerts();
   queueMetar();
 }
 

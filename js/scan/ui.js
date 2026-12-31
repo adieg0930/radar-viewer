@@ -4,6 +4,8 @@ import { CELL_COLUMNS, MESO_COLUMNS, TREND_SETS, format, cellColor, sortRows } f
 import { ScanData } from './data.js';
 import { drawTrend, GRAPH_W, GRAPH_H } from './trend.js';
 import { createHeader } from './header.js';
+import { unwarnedType, UNWARNED_COLORS } from './unwarned.js';
+import { covers } from '../warn/feed.js';
 
 const TABS = { CELL: { columns: CELL_COLUMNS, rows: 'cells' }, MESO: { columns: MESO_COLUMNS, rows: 'mesos' } };
 const el = (tag, props = {}, ...children) => {
@@ -31,7 +33,7 @@ const TIPS = {
  * `onSelect(row)` centers the map on a storm; `onChange()` redraws it.
  * `parent` receives the window, placed under the map.
  */
-export function createScan({ parent, onSelect, onChange, data = new ScanData() }) {
+export function createScan({ parent, onSelect, onChange, data = new ScanData(), warnings, inCwa }) {
   const state = {
     open: false, tab: 'CELL', site: null, result: null, error: '', busy: false, request: '',
     sort: { CELL: null, MESO: null }, selected: { CELL: null, MESO: null }, trend: null,
@@ -61,7 +63,34 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
   size.onclick = () => root.classList.toggle('tall');
 
   const columns = () => TABS[state.tab].columns;
-  const rows = () => state.result?.current?.[TABS[state.tab].rows] ?? [];
+  const allRows = () => state.result?.current?.[TABS[state.tab].rows] ?? [];
+  // CWA Filter drops storms outside the forecast area; null means it cannot tell yet
+  const rows = () => {
+    if (!header.settings.cwa || !inCwa) return allRows();
+    return allRows().filter((r) => inCwa(state.site, r.lon, r.lat) !== false);
+  };
+
+  // warnings in effect at the time of the volume shown, for the Unwarned check
+  let warned = { key: '', alerts: null, failed: false };
+  function loadWarnings() {
+    const current = state.result?.current;
+    if (!warnings || !header.settings.unwarned.on || !current) return;
+    const live = !!state.asked?.[2]?.includes(':live:');
+    const key = live ? `live:${Math.floor(Date.now() / 60000)}` : String(current.time);
+    if (key === warned.key) return;
+    warned = { key, alerts: warned.key.startsWith('live:') && live ? warned.alerts : null, failed: false };
+    warnings(current.time, live).then(({ alerts, failed }) => {
+      if (warned.key !== key) return;
+      const lost = failed.includes('warnings');
+      warned = { key: lost ? '' : key, alerts: lost ? null : alerts, failed: lost };
+      render(false);
+    });
+  }
+  function unwarnedOf(row) {
+    if (state.tab !== 'CELL' || !header.settings.unwarned.on || !warned.alerts) return null;
+    const inside = (group) => warned.alerts.some((a) => a.group === group && covers(a, row.lon, row.lat));
+    return unwarnedType(row, header.settings.unwarned, inside('tor'), inside('svr'));
+  }
   const idKey = () => (state.tab === 'CELL' ? 'ident' : 'strmID');
   const rowId = (row) => row.ident;
 
@@ -119,8 +148,9 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
   let press = null, longPressed = false;
   const endPress = () => clearTimeout(press);
 
-  function render() {
+  function render(fetchWarnings = true) {
     if (!state.open) return;
+    if (fetchWarnings) loadWarnings();
     const { current, loading, problems = [] } = state.result ?? {};
     const sort = state.sort[state.tab];
     const site = state.site?.slice(1) ?? '';
@@ -146,6 +176,13 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
         const td = el('td', { textContent: format(c, row) + star });
         td.dataset.key = c.key;
         td.style.background = cellColor(c, row);
+        const alarm = c.key === 'ident' ? unwarnedOf(row) : null;
+        if (alarm) {
+          td.style.background = '#000';
+          td.style.color = UNWARNED_COLORS[alarm];
+          td.dataset.unwarned = alarm;
+          td.title = alarm === 'tor' ? 'Unwarned: meets the tornado criteria' : 'Unwarned: meets the severe criteria';
+        }
         td.onclick = () => { if (!longPressed) cellClick(c, row); longPressed = false; };
         td.oncontextmenu = (e) => { e.preventDefault(); if (!longPressed) cellMenu(c, row); };
         td.onpointerdown = (e) => {
@@ -161,14 +198,18 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
     scroll.onscroll = endPress;
 
     const lines = [];
+    if (header.settings.unwarned.on && warned.failed) lines.push('Warnings could not be read, so Unwarned is not marking storms.');
+    const outside = allRows().length - rows().length;
+    if (outside) lines.push(`CWA Filter: ${outside} outside your area hidden`);
     if (state.error) lines.push(state.error);
-    else if (current && !list.length) {
+    else if (current && !list.length && !outside) {
       lines.push(state.tab === 'CELL' ? 'No storm cells in this volume.'
         : current.mesos ? 'No mesocyclones in this volume.' : 'No mesocyclone product for this volume.');
     } else if (!current && !state.busy) lines.push(state.result ? 'No storm data within 30 minutes of this time.' : '');
     // weak rotation shows in the CELL table but not in the radar's meso product
     if (state.tab === 'MESO' && current) {
-      const weak = current.cells.filter((c) => c.mdaSR !== null && c.mdaSR < 5 && !list.some((m) => m.strmID === c.ident));
+      const weak = current.cells.filter((c) => c.mdaSR !== null && c.mdaSR < 5 && !list.some((m) => m.strmID === c.ident)
+        && !(header.settings.cwa && inCwa?.(state.site, c.lon, c.lat) === false));
       if (weak.length) lines.push(`Not in the radar’s meso product (it usually lists rank 5+ only): ${weak.map((c) => `${c.ident} mdaSR ${c.mdaSR}`).join(', ')}`);
     }
     if (state.tab === 'CELL' && list.some((r) => r.vilOnly)) lines.push('* from VIL only (west of 85°W or no model data)');
@@ -263,5 +304,5 @@ export function createScan({ parent, onSelect, onChange, data = new ScanData() }
     return true;
   }
 
-  return { state, refresh, setOpen, closeTrend, draw, pick, isOpen: () => state.open };
+  return { state, refresh, redraw: () => render(), setOpen, closeTrend, draw, pick, isOpen: () => state.open };
 }

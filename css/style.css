@@ -3,6 +3,8 @@ html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px/
 body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
 header { background: #2b2d31; border-bottom: 1px solid #555; padding: 2px 4px; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 2px 0; }
+#time { width: 4.6em; text-align: center; }
+.time { white-space: nowrap; }
 button, select, input, textarea { font: inherit; color: #eee; background: #404349; border: 1px solid #666; border-radius: 3px; padding: 3px 7px; }
 button { cursor: pointer; }
 button.on { background: #1d6fa5; border-color: #6cc0f5; }

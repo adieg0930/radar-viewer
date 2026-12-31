@@ -4,6 +4,7 @@ import { splitRecords } from './decode/level2.js';
 import { rpcWorker } from './data/rpc.js';
 import { listL2, listL3, latest, fetchObject, keyTime } from './data/s3.js';
 import { RapidScan } from './data/rapid.js';
+import { zFields, zMoment } from './data/ztime.js';
 import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
 import { heightGrid, surfaceHeight } from './products/isotherm.js';
 import { azimuthLookup, beamHeight, isValid, RF } from './products/field.js';
@@ -1213,7 +1214,13 @@ function setSite(id, center = true) {
 function setLive(live) {
   state.live = live;
   $('live').classList.toggle('on', live);
-  if (live) $('time').value = '';
+  if (live) $('date').value = $('time').value = '';
+}
+
+function showTime(time) {
+  const f = zFields(time);
+  $('date').value = f.date;
+  $('time').value = f.time;
 }
 
 function stepFrame(d) {
@@ -1343,11 +1350,16 @@ function wireUi() {
     stop(); rapid.stop();
     loadTimeline();
   };
-  $('time').onchange = (e) => {
-    const t = Date.parse(`${e.target.value}Z`);
-    if (!t) return;
-    stop(); state.localFile = null; state.time = t; setLive(false); e.target.value = new Date(t).toISOString().slice(0, 16); loadTimeline();
+  const goToTime = () => {
+    const t = zMoment($('date').value, $('time').value);
+    if (t === null) {
+      if ($('time').value) status('Type the UTC time as four digits, such as 0337', true);
+      return;
+    }
+    stop(); state.localFile = null; state.time = t; setLive(false); showTime(t); status(''); loadTimeline();
   };
+  $('date').onchange = () => { if ($('time').value) goToTime(); else $('time').focus(); };
+  $('time').onchange = goToTime;
   $('count').onchange = (e) => { stop(); state.count = +e.target.value; loadTimeline(); };
   $('prev').onclick = () => { stop(); stepFrame(-1); };
   $('next').onclick = () => { stop(); stepFrame(1); };
@@ -1558,7 +1570,7 @@ async function init() {
   if (q.get('site')) state.site = q.get('site').toUpperCase();
   if (!sites.some((s) => s.id === state.site)) state.site = 'KPAH';
   if (q.get('source') === 'l2' || q.get('source') === 'l3') state.source = q.get('source');
-  if (Date.parse(q.get('time'))) { state.time = Date.parse(q.get('time')); setLive(false); $('time').value = new Date(state.time).toISOString().slice(0, 16); }
+  if (Date.parse(q.get('time'))) { state.time = Date.parse(q.get('time')); setLive(false); showTime(state.time); }
   if (+q.get('panels')) state.nPanels = [1, 2, 4].includes(+q.get('panels')) ? +q.get('panels') : 1;
   if (q.get('product')) state.panels[0].product = q.get('product').toUpperCase();
   for (const p of state.panels) p.product = mapProduct(p.product);

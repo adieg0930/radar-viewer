@@ -13,7 +13,10 @@
     <select id="source" title="Data source"><option value="l2">Level 2</option><option value="l3">Level 3</option></select>
     <button id="live" class="on" title="Follow the newest data">Live</button>
     <button id="btnRapid" title="Show each tilt as soon as the radar sends it">Rapid</button>
-    <label class="time" title="Archive time (UTC)">UTC <input id="time" type="datetime-local"></label>
+    <span class="time" title="Archive date and time, UTC (Zulu)">
+      <input id="date" type="date" aria-label="Archive date (UTC)">
+      <input id="time" type="text" inputmode="numeric" maxlength="6" placeholder="HH:MM" autocomplete="off" aria-label="Archive time, 24-hour UTC">Z
+    </span>
     <select id="count" title="Loop length"><option value="1">1 frame</option><option value="5">5 frames</option><option value="10">10 frames</option><option value="20">20 frames</option></select>
     <button id="prev" title="Previous frame (←)">◀</button>
     <button id="play" title="Loop (space)">▶ Loop</button>
@@ -125,6 +128,7 @@
       'js/data/rapid.js',
       'js/data/rpc.js',
       'js/data/s3.js',
+      'js/data/ztime.js',
       'js/decode/bzip2.js',
       'js/decode/bzworker.js',
       'js/decode/level2.js',

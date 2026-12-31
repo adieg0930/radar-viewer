@@ -23,7 +23,7 @@ run it with `serve.py`, which relays the requests.
 | Product | toolbar, or keys 1–9 |
 | Panels | 1, 2 or 4 linked panels (key P); click a panel, then pick its product |
 | Loop | choose a frame count, then space bar or Loop (← → steps) |
-| Past events | enter a UTC time |
+| Past events | pick a date and type the UTC time in 24-hour form, such as 0337 |
 | Rapid scan | **Rapid** (on by default): each tilt appears as the radar sends it |
 | Sample | move the cursor (tap on a phone): value, range, beam height, model and hail lines |
 | Couplet | right-click (long-press) A, then B, on SRV |

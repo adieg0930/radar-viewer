@@ -11,7 +11,8 @@
   import { StormMonitor, pulses, SCANS } from '../js/storms/monitor.js';
   import { analyzeStorms, sweepsFor } from '../js/products/registry.js';
   import { parseLevel2 } from '../js/decode/level2.js';
-  import { sweepField } from '../js/products/field.js';
+  import { sweepField, resample, isValid } from '../js/products/field.js';
+  import { kdp } from '../js/products/derived.js';
   import { inverse } from '../js/render/geo.js';
   import { Hrrr } from '../js/env/hrrr.js';
   import { heightGrid } from '../js/products/isotherm.js';
@@ -40,9 +41,16 @@
     },
   });
 
-  function picture(s) {
+  function picture(s, which) {
     const { vol } = last, sweep = sweepsFor(vol, 'ZDR')[0];
-    const f = sweepField(vol, sweep, 'REF');
+    const zdr = sweepField(vol, sweep, 'ZDR');
+    let f = sweepField(vol, sweep, 'REF');
+    if (which !== 'Z') {
+      const phi = sweepField(vol, sweep, 'PHI'), rho = sweepField(vol, sweep, 'RHO');
+      const cc = resample(rho, zdr);
+      const data = which === 'ZDR' ? zdr.data : resample({ ...phi, data: kdp(phi, sweepField(vol, sweep, 'REF'), rho) }, zdr);
+      f = { ...zdr, data: Float32Array.from(data, (v, i) => (isValid(v) && cc[i] >= 0.93 ? v : -9999)) };
+    }
     const km = (p) => { const v = inverse(vol.site.lat, vol.site.lon, p.lat, p.lon); const a = (v.az * Math.PI) / 180; return [(v.s / 1000) * Math.sin(a), (v.s / 1000) * Math.cos(a)]; };
     const c = document.createElement('canvas'), W = 360, half = 20, scale = W / (2 * half);
     c.width = c.height = W;
@@ -52,10 +60,11 @@
       const a = (f.az[i] * Math.PI) / 180;
       for (let k = 0; k < f.ngates; k++) {
         const v = f.data[i * f.ngates + k];
-        if (v < 15) continue;
+        if (which === 'Z' ? v < 15 : !isValid(v)) continue;
         const r = (f.firstGate + k * f.gateSize) / 1000, p = [r * Math.sin(a), r * Math.cos(a)];
         if (Math.abs(p[0] - mid[0]) > half || Math.abs(p[1] - mid[1]) > half) continue;
-        g.fillStyle = v >= 60 ? '#f0f' : v >= 50 ? '#e00' : v >= 40 ? '#fa0' : v >= 30 ? '#dd0' : '#080';
+        const step = which === 'Z' ? (v - 20) / 10 : v; // ZDR dB and KDP °/km share one scale
+        g.fillStyle = step >= 4 ? '#f0f' : step >= 3 ? '#e00' : step >= 2 ? '#fa0' : step >= 1 ? '#dd0' : which === 'Z' ? '#080' : '#246';
         const [px, py] = xy(p);
         g.fillRect(px - 2, py - 2, 4, 4);
       }
@@ -66,7 +75,7 @@
     line(a, b, '#000', 6); line(a, b, '#0ff', 3);
     for (const [p, fill] of [[a, '#3ddc84'], [b, '#ff4fd8']]) { g.beginPath(); g.arc(...p, 7, 0, 7); g.fillStyle = fill; g.fill(); }
     g.fillStyle = '#fff'; g.font = '14px monospace';
-    g.fillText(`${s.ident} ${Math.round(s.inflow.angle)}° ${s.inflow.km.toFixed(1)} km`, 8, 18);
+    g.fillText(`${which} ${s.ident} ${Math.round(s.inflow.angle)}° ${s.inflow.km.toFixed(1)} km`, 8, 18);
     document.getElementById('plots').append(c);
   }
 
@@ -82,7 +91,7 @@
     }
     say('\nchange against the scan before:');
     for (const p of pulses(monitor.scans)) say(`  ${p.ident} ${p.kft.toFixed(1)} kft ${p.change === null ? '' : p.change.toFixed(1)} [${p.history.map((v) => (v === null ? '-' : v.toFixed(1))).join(' ')}]`);
-    for (const s of (monitor.scans.at(-1)?.storms ?? []).filter((x) => x.inflow)) picture(s);
+    for (const s of (monitor.scans.at(-1)?.storms ?? []).filter((x) => x.inflow && (!q.get('only') || x.ident === q.get('only')))) for (const w of ['Z', 'ZDR', 'KDP']) picture(s, w);
   } catch (e) { say(e.stack || e.message); }
   say('done');
 </script>

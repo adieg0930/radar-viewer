@@ -47,3 +47,6 @@ dialog input[type="number"] { width: 80px; }
 #couplet .odds b { display: block; }
 #couplet p { margin: 4px 0 0; font-weight: normal; color: #999; max-width: 300px; }
 #couplet p.warn { color: #ffb74d; }
+#metarText { position: absolute; left: 4px; right: 4px; top: 32px; margin: 0 auto; width: max-content; max-width: calc(100% - 8px); z-index: 1; background: #000e; border: 1px solid #777; border-radius: 4px; padding: 4px 8px; font: 12px/1.4 ui-monospace, monospace; cursor: pointer; }
+#metarText[hidden] { display: none; }
+.drawer input[type="range"] { width: 100%; padding: 0; }

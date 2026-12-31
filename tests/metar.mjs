@@ -1,0 +1,27 @@
+// usage: node tests/metar.mjs
+import assert from 'node:assert/strict';
+import { networksFor, metarUrl, parseCsv, category, latestAt } from '../js/obs/metar.js';
+
+const near = networksFor([-89.0, 36.9, -88.5, 37.2]); // around Paducah
+assert.deepEqual(near.sort(), ['IL_ASOS', 'KY_ASOS']);
+const url = new URL(metarUrl(near, Date.parse('2026-12-31T12:00Z'), Date.parse('2026-12-31T13:00Z')));
+assert.equal(url.searchParams.getAll('network').length, 2);
+assert.equal(url.searchParams.get('sts'), '2026-12-31T12:00Z');
+assert.deepEqual(url.searchParams.getAll('report_type'), ['3', '4']);
+
+const head = 'station,valid,lon,lat,tmpf,dwpf,drct,sknt,gust,alti,mslp,vsby,wxcodes,skyc1,skyc2,skyc3,skyc4,skyl1,skyl2,skyl3,skyl4,metar';
+const obs = parseCsv(`${head}
+PAH,2026-12-31 12:53,-88.7738,37.0608,34.00,30.00,320.00,12.00,21.00,30.02,1017.20,2.50,-SN BR,BKN,OVC,M,M,800.00,1500.00,M,M,KPAH 311253Z 32012G21KT 2 1/2SM -SN BR BKN008 OVC015 01/M01 A3002, RMK AO2
+PAH,2026-12-31 11:53,-88.7738,37.0608,35.00,30.00,0.00,0.00,M,30.00,M,10.00,M,CLR,M,M,M,M,M,M,M,KPAH 311153Z 00000KT 10SM CLR
+`);
+assert.equal(obs.length, 2);
+assert.equal(obs[0].id, 'KPAH');
+assert.ok(obs[0].raw.endsWith(', RMK AO2'));
+assert.equal(category(obs[0]), 'IFR');
+assert.equal(category(obs[1]), 'VFR');
+assert.equal(obs[1].gust, null);
+assert.equal(latestAt(obs, Date.parse('2026-12-31T13:00Z'))[0].t, 34);
+assert.equal(latestAt(obs, Date.parse('2026-12-31T12:00Z'))[0].t, 35);
+assert.equal(latestAt(obs, Date.parse('2026-12-31T15:00Z')).length, 0);
+assert.throws(() => parseCsv('<html>oops</html>'));
+console.log('metar: OK');

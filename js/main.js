@@ -11,6 +11,8 @@ import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/l
 import { fetchProfile, atHeight, levelOf, donavon } from './env/profile.js';
 import { DEFAULT_TABLES, HC_LABELS, HC_CODES } from './color/defaults.js';
 import { measure, intensityOdds } from './tools/couplet.js';
+import { networksFor, metarUrl, parseCsv, latestAt, category } from './obs/metar.js';
+import { drawStations } from './obs/plot.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -19,7 +21,7 @@ const store = {
 };
 
 const DEFAULT_OPTS = { smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
-  env: true, fahrenheit: false, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500 };
+  env: true, fahrenheit: false, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500 };
 
 const state = {
   site: store.get('site', 'KPAH'),
@@ -41,6 +43,7 @@ const state = {
   rapid: store.get('rapid', true), // live Level 2 tilt by tilt
   ltg: store.get('ltg', []), // loaded lightning layers: [{id, visible}]
   glmMinutes: store.get('glmMinutes', 5),
+  metar: store.get('metar', false),
 };
 const ltgData = {}; // id -> latest result for the displayed frame
 
@@ -315,7 +318,88 @@ async function show() {
   draw();
   columnCache.id = '';
   queueReadout();
+  queueMetar();
   await updateLightning();
+}
+
+// ---------------------------------------------------------------- METARs
+let metar = { nets: [], from: 0, to: 0, at: 0, obs: [] };
+let metarTimer, metarBusy = false, metarPick = null;
+const metarDrawn = []; // per panel: [{x, y, ob}]
+const METAR_MIN_ZOOM = 5;
+
+/** Which states and what span of time the screen needs. */
+function metarNeed() {
+  const rect = panelRects()[0];
+  const a = unproject(rect, rect.x, rect.y), b = unproject(rect, rect.x + rect.w, rect.y + rect.h);
+  const times = state.localFile ? [lightningTime()] : [...state.frames.map((f) => f.time), lightningTime()];
+  return { nets: networksFor([a.lon, b.lat, b.lon, a.lat]), from: Math.min(...times) - 75 * 60000, to: Math.max(...times) };
+}
+
+function queueMetar(delay = 700) {
+  clearTimeout(metarTimer);
+  if (state.metar) metarTimer = setTimeout(updateMetar, delay);
+}
+
+async function updateMetar() {
+  if (!state.metar || metarBusy || state.view.zoom < METAR_MIN_ZOOM) { syncLegend(); return; }
+  const need = metarNeed();
+  if (!need.nets.length) return;
+  const stale = state.live && Date.now() - metar.at > 4 * 60000;
+  const covered = need.nets.every((n) => metar.nets.includes(n)) && need.from >= metar.from && need.to <= metar.to;
+  if (covered && !stale && !metar.error) return;
+  metarBusy = true;
+  syncLegend();
+  const request = { nets: need.nets, from: need.from, to: need.to + 10 * 60000, at: Date.now() };
+  try {
+    const res = await fetch(metarUrl(request.nets, request.from, request.to));
+    if (!res.ok) throw new Error(`METAR service error ${res.status}`);
+    metar = { ...request, obs: parseCsv(await res.text()) };
+  } catch (e) {
+    // keep what is on screen and try again later
+    metar = { ...metar, error: e.message };
+    status(`METAR: ${e.message}`, true);
+  }
+  // the service asks for no more than about one request a second
+  setTimeout(() => { metarBusy = false; syncLegend(); draw(); queueMetar(metar.error ? 60000 : 0); }, 1200);
+  syncLegend();
+  draw();
+}
+
+const metarNow = () => (state.view.zoom < METAR_MIN_ZOOM ? [] : latestAt(metar.obs, lightningTime()));
+
+function drawMetars(rect, index) {
+  metarDrawn[index] = state.metar ? drawStations(ctx, rect, metarNow(), (lon, lat) => project(rect, lon, lat),
+    state.opts.metarSize / 100, metarPick) : [];
+}
+
+/** Raw report of the tapped station, at the time on screen. */
+function syncMetarText() {
+  const ob = state.metar && metarPick ? metarNow().find((o) => o.station === metarPick) : null;
+  const box = $('metarText');
+  box.hidden = !ob;
+  if (!ob) return;
+  const text = `${category(ob) ?? '—'}  ·  ${ob.raw || `${ob.id} (no raw report)`}`;
+  if (box.textContent !== text) box.textContent = text;
+}
+
+/** Pick the station under a tap. Returns true if there was one. */
+function pickMetar(x, y, panel, reach) {
+  let best = reach, found = null;
+  for (const s of metarDrawn[panel] ?? []) {
+    const d = Math.hypot(s.x - x, s.y - y);
+    if (d < best) { best = d; found = s.ob.station; }
+  }
+  metarPick = found;
+  return !!found;
+}
+
+function setMetar(on) {
+  state.metar = on;
+  store.set('metar', on);
+  $('btnMetar').classList.toggle('on', on);
+  metarPick = null;
+  syncLegend(); draw(); queueMetar(0);
 }
 
 // ---------------------------------------------------------------- lightning
@@ -344,8 +428,18 @@ async function updateLightning() {
   }));
 }
 
+function metarChip() {
+  const b = document.createElement('button');
+  const shown = state.view.zoom < METAR_MIN_ZOOM ? 'zoom in' : metarBusy && !metar.obs.length ? 'loading…'
+    : metar.error ? 'unavailable' : `${metarNow().length} stations`;
+  b.textContent = `METAR · ${shown}`;
+  b.title = 'Tap to hide';
+  b.onclick = () => setMetar(false);
+  return b;
+}
+
 function syncLegend() {
-  $('legend').replaceChildren(...state.ltg.map((l) => {
+  const chips = state.ltg.map((l) => {
     const layer = LIGHTNING.find((x) => x.id === l.id);
     const b = document.createElement('button');
     b.textContent = `⚡ ${layer.short}${l.visible ? ` · ${describe(ltgData[l.id])}` : ' (off)'}`;
@@ -358,7 +452,8 @@ function syncLegend() {
       if (l.visible) updateLightning();
     };
     return b;
-  }));
+  });
+  $('legend').replaceChildren(...chips, ...(state.metar ? [metarChip()] : []));
 }
 
 function buildLightningMenu() {
@@ -501,6 +596,7 @@ let saveTimer;
 function viewChanged() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => store.set('view', state.view), 400);
+  if (state.metar) queueMetar();
   draw();
 }
 
@@ -539,6 +635,7 @@ function render() {
       if (l.visible) drawLightning(ctx, rect, ltgData[l.id], (lon, lat) => project(rect, lon, lat), state.view.zoom);
     }
     drawCities(rect);
+    drawMetars(rect, i);
     if (o.rings) drawRings(rect, panel);
     if (o.sites) drawSites(rect);
     drawCouplet(rect);
@@ -551,6 +648,7 @@ function render() {
     }
   });
   syncCouplet();
+  syncMetarText();
 }
 
 function text(str, x, y, color = '#fff', align = 'left') {
@@ -1038,7 +1136,7 @@ function wireUi() {
       const k = el.dataset.opt;
       state.opts[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
       store.set('opts', state.opts);
-      if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit'].includes(k)) { draw(); queueReadout(); } else show();
+      if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize'].includes(k)) { draw(); queueReadout(); } else show();
     };
   }
   $('stormFromRadar').onclick = stormFromRadar;
@@ -1078,13 +1176,18 @@ function wireUi() {
     else if (e.key === 'ArrowLeft') { stop(); stepFrame(-1); }
     else if (e.key === 'ArrowRight') { stop(); stepFrame(1); }
     else if (e.key === ' ') play();
-    else if (e.key === 'Escape') clearCouplet();
+    else if (e.key === 'Escape') { metarPick = null; clearCouplet(); }
     else if (e.key.toLowerCase() === 'p') { $('panels').value = { 1: 2, 2: 4, 4: 1 }[state.nPanels]; $('panels').onchange({ target: $('panels') }); }
     else if (e.key >= '1' && e.key <= '9' && list[e.key - 1]) setProduct(list[e.key - 1].id);
     else return;
     e.preventDefault();
   };
   $('coupletClear').onclick = clearCouplet;
+  $('btnMetar').classList.toggle('on', state.metar);
+  $('btnMetar').onclick = () => setMetar(!state.metar);
+  $('metarText').onclick = () => { metarPick = null; draw(); };
+  const metarSize = document.querySelector('[data-opt="metarSize"]');
+  metarSize.oninput = () => metarSize.onchange(); // resize while the slider moves
   wirePointer();
   new ResizeObserver(draw).observe(stage);
 }
@@ -1175,6 +1278,7 @@ function wirePointer() {
       }
     }
     if (i !== state.active) { state.active = i; syncProductUi(); syncTiltUi(); }
+    if (hit) metarPick = null; else pickMetar(x, y, i, (e.pointerType === 'touch' ? 24 : 12) * Math.max(1, state.opts.metarSize / 100));
     if (hit && (hit.id !== state.site || state.localFile)) setSite(hit.id, false);
     setCursor(x, y);
     draw();
@@ -1240,6 +1344,8 @@ async function init() {
     if (due && state.live && !state.playing && !state.localFile && !document.hidden) loadTimeline(true);
   }, 20000);
   setInterval(() => { if (state.live && !state.playing && !document.hidden && state.ltg.some((l) => l.visible)) updateLightning(); }, 20000);
+  setInterval(() => { if (state.live && !document.hidden) queueMetar(0); }, 60000);
+  queueMetar();
 }
 
 window.radarViewer = { state, setSite }; // handy from the browser console

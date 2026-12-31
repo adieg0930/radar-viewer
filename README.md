@@ -72,6 +72,14 @@ In Level 3 mode, Rapid checks for new products every 20 seconds instead of every
 
 Both follow the time of the radar frame on screen.
 
+## METARs
+
+The **METAR** button plots surface observations for the time on screen: temperature and dew point (°F),
+wind barb (kt), gust, visibility and weather, sea level pressure (or altimeter), and a sky cover circle
+coloured by flight category. Tap a station for the raw report. **Options → METAR → Plot size** scales the plots.
+Data is from the Iowa Environmental Mesonet ASOS service (US stations, routine and special reports);
+stations are thinned to avoid overlap and appear from zoom 5.
+
 ## Couplet readout
 
 On V or SRV (SRM in Level III), right-click (long-press on a phone) to set point A, then again for

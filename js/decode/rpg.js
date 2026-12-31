@@ -77,6 +77,10 @@ export function parseVcp(dv) {
       angle: angle(dv.getUint16(o)),
       wave: ['—', 'CS', 'CD', 'CD', 'Batch', 'SPP'][dv.getUint8(o + 3)] ?? '—',
       sails: !!(sup & 1), mrle: !!(sup & 16), mpda: !!(sup & 512), base: !!(sup & 1024),
+      // pulse repetition: the surveillance pulse train and the Doppler one in each of three sectors
+      surv: { prf: dv.getUint8(o + 5), pulses: dv.getUint16(o + 6) },
+      doppler: [24, 32, 40].map((at) => ({ prf: dv.getUint16(o + at), pulses: dv.getUint16(o + at + 2) })),
+      rate: (dv.getUint16(o + 8) >> 3) * (22.5 / 2048), // degrees per second
     });
   }
   return {
@@ -85,6 +89,34 @@ export function parseVcp(dv) {
     sails: extra & 1 ? (extra >> 1) & 7 : 0,
     mrle: extra & 16 ? (extra >> 5) & 7 : 0,
   };
+}
+
+/**
+ * The clutter filter map (message 15): for each elevation segment and each
+ * degree of azimuth, a run of range zones [end in km, operation], where the
+ * operation is 0 filter off, 1 bypass map decides, 2 filter forced on.
+ */
+export function parseClutter(dv) {
+  if (dv.byteLength < 6) return null;
+  const count = dv.getUint16(4);
+  if (count < 1 || count > 5) return null;
+  const time = nexradDate(dv.getUint16(0), dv.getUint16(2) * 60000);
+  const segments = [];
+  let p = 6;
+  for (let e = 0; e < count; e++) {
+    const azimuths = [];
+    for (let a = 0; a < 360; a++) {
+      if (p + 2 > dv.byteLength) return null;
+      const zones = dv.getUint16(p);
+      p += 2;
+      if (p + zones * 4 > dv.byteLength) return null;
+      const runs = [];
+      for (let z = 0; z < zones; z++, p += 4) runs.push([dv.getUint16(p + 2), dv.getUint16(p)]);
+      azimuths.push(runs);
+    }
+    segments.push(azimuths);
+  }
+  return { time, segments };
 }
 
 const PARSERS = { 2: parseStatus, 3: parsePerformance, 5: parseVcp };
@@ -109,6 +141,7 @@ function radialMoments(u8, dv, s) {
 }
 
 export function readRpg(records, into = { status: [], performance: null, vcp: null, radial: null }) {
+  let parts = []; // the clutter map comes in several frames
   for (const u8 of records) {
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     let pos = 0;
@@ -131,7 +164,18 @@ export function readRpg(records, into = { status: [], performance: null, vcp: nu
         continue;
       }
       const length = size * 2 - 16;
-      if (PARSERS[type] && length > 0 && pos + 28 + length <= u8.length) {
+      if (type === 15 && length > 0 && pos + 28 + length <= u8.length) {
+        const total = dv.getUint16(pos + 24), num = dv.getUint16(pos + 26);
+        if (num === 1) parts = [];
+        if (num === parts.length + 1) parts.push(u8.subarray(pos + 28, pos + 28 + length));
+        if (num === total && parts.length === total) {
+          const whole = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+          parts.reduce((at, x) => { whole.set(x, at); return at + x.length; }, 0);
+          const map = parseClutter(new DataView(whole.buffer));
+          if (map) into.clutter = map;
+          parts = [];
+        }
+      } else if (PARSERS[type] && length > 0 && pos + 28 + length <= u8.length) {
         const msg = PARSERS[type](new DataView(u8.buffer, u8.byteOffset + pos + 28, length));
         const time = nexradDate(dv.getUint16(pos + 18), dv.getUint32(pos + 20));
         if (msg && type === 2) into.status.push({ time, ...msg });

@@ -1,9 +1,13 @@
 // The radar status window, laid out like the RPG's Control/Status screen and
-// its VCP and RDA Alarms windows, from what the radar says about itself. Read
-// only; anything the RPG keeps to itself shows as N/A.
+// its application windows, from what the radar says about itself and the
+// public products around it. Read only; what no feed gives shows as N/A.
 import { LiveStatus, fileStatus } from './status.js';
+import { readExtras } from './extras.js';
+import { meltingLayer } from '../decode/l3info.js';
 
 const POLL_MS = 4000;
+const EXTRAS_MS = 5 * 60000; // how often the notices and products are read again
+const NOTICE_MS = 48 * 3600000; // a notice this recent goes on the Feedback line
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const age = (t) => {
   const s = Math.max(0, Math.round((Date.now() - t) / 1000));
@@ -144,10 +148,11 @@ function drawing(report, { site, live, sweep }) {
     <path d="M198 368H326" class="wire thin"/>${text(226, 363, 'RPG', '')}
     ${route ? `${rect(210, 376, 100, 18, 'lamp-warn')}${text(260, 390, route === 'Down' ? 'Route: DOWN' : 'Backup link', 'mid small')}` : ''}
     ${cells(322, 318, 132, 50, [['State:', null], ['Oper:', null]])}
-    <g data-view="performance" class="press">${block(6, 448, 76, 116, s.onGenerator ? 'red' : 'blue')}
-      <path d="M26 462V528M54 452V518" class="pole"/><path d="M10 512L64 462M20 516L74 466M14 472L44 462M32 476L62 466" class="wire thin"/>
-      ${text(44, 554, s.generatorOn || s.onGenerator ? 'Gen On' : 'Gen Off', 'mid white')}</g>
-    <path d="M82 456L112 420" class="wire thin"/>
+    <g data-view="performance" class="press">${block(6, 448, 86, 116, s.onGenerator ? 'red' : 'blue')}
+      <path d="M60 448V505M49 463H78M16 492V548M7 507H35" class="pole"/>
+      <path d="M50 463L9 507M58 463L17 507M67 463L26 507M75 463L34 507" class="line-wire"/>
+      ${text(52, 558, s.generatorOn || s.onGenerator ? 'Gen On' : 'Gen Off', 'mid white')}</g>
+    <path d="M92 456L114 420" class="wire thin"/>
     ${block(108, 428, 100, 170, 'green')}${text(158, 444, 'RDA', 'mid')}${text(158, 462, site, 'mid')}
     ${button(120, 478, 76, 38, 'Control', 'control')}
     ${button(120, 544, 76, 38, 'Alarms', 'alarms', s.summary.length ? 'red' : 'blue')}
@@ -165,12 +170,12 @@ function drawing(report, { site, live, sweep }) {
     ['H Delta dBZ0:', `${s.calibH.toFixed(2)} dB`, 'ok'],
     ['V Delta dBZ0:', `${s.calibV.toFixed(2)} dB`, 'ok'],
   ])}
-    ${text(10, 662, 'N/A and grey buttons: kept at the forecast', 'small')}${text(10, 678, 'office, not in the public radar data.', 'small')}
+    ${text(10, 662, 'N/A and grey buttons: not in any feed', 'small')}${text(10, 678, 'this app can read.', 'small')}
   </svg>`;
 }
 
 /** The message lines along the bottom of the window. */
-function messages(report, { live }) {
+function messages(report, { live, extra }) {
   const s = report.status, radial = live ? report.radial : null;
   const at = radial?.time ?? s.time;
   const extras = [report.vcp?.sails ? `SAILSx${report.vcp.sails}` : '', report.vcp?.mrle ? `MRLEx${report.vcp.mrle}` : '', s.avset === 'Enabled' ? 'AVSET' : ''].filter(Boolean).join(' ');
@@ -182,7 +187,9 @@ function messages(report, { live }) {
   const alarm = last ? `${shortDate(last.time)} [${clock(last.time)}] >> RDA ALARM ${last.cleared ? 'CLEARED' : 'ACTIVATED'}: ${last.text}`
     : s.summary.length ? `${shortDate(s.time)} [${clock(s.time)}] >> RDA ALARM GROUP ACTIVE: ${s.summary.join(', ').toUpperCase()}` : '';
   const tone = last ? alarmTone(last) : s.summary.length ? 'warn' : 'blank';
-  return `<div class="line"><b>Feedback:</b><span class="lamp-blank"></span></div>
+  const note = extra?.notices?.data?.[0];
+  const feedback = note && Date.now() - note.time < NOTICE_MS ? `${shortDate(note.time)} [${clock(note.time)}] >> ${note.text}` : '';
+  return `<div class="line" data-view="console"><b>Feedback:</b><span class="lamp-blank">${esc(feedback)}</span></div>
     <div class="line"><b>Status:</b><span class="lamp-plain">${esc(status)}</span></div>
     <div class="line" data-view="alarms"><b>Alarms:</b><span class="lamp-${tone}">${esc(alarm)}</span></div>`;
 }
@@ -200,11 +207,11 @@ const ICONS = {
   misc: '<text x="7" y="15">M</text><text x="17" y="24">I</text><text x="22" y="31">S</text><text x="31" y="36">C</text>',
 };
 const APPS = [
-  ['Base Data Display', 'close', 'base'], ['Clutter Regions', '', 'clutter'], ['Bypass Map Display', '', 'bypass'],
-  ['PRF Control', '', 'prf'], ['RDA Performance Data', 'performance', 'perf'], ['Console Messages', '', 'console'],
-  ['Environmental Data', '', 'environ'], ['Blockage Data Display', '', 'blockage'], ['Miscellaneous', '', 'misc'],
+  ['Base Data Display', 'close', 'base'], ['Clutter Regions', 'clutter', 'clutter'], ['Bypass Map Display', '', 'bypass'],
+  ['PRF Control', 'prf', 'prf'], ['RDA Performance Data', 'performance', 'perf'], ['Console Messages', 'console', 'console'],
+  ['Environmental Data', 'environ', 'environ'], ['Blockage Data Display', '', 'blockage'], ['Miscellaneous', '', 'misc'],
 ];
-const apps = () => `<div class="apps">${APPS.map(([name, view, icon]) => `<button ${view ? `data-view="${view}"` : 'disabled title="Not in the public data"'}>
+const apps = () => `<div class="apps">${APPS.map(([name, view, icon]) => `<button ${view ? `data-view="${view}"` : 'disabled title="Not in any feed this app can read"'}>
   <svg viewBox="0 0 44 38" class="icon ${icon}">${ICONS[icon]}</svg>${name}</button>`).join('')}</div>`;
 
 // ------------------------------------------------------------ the other windows
@@ -228,7 +235,100 @@ export function filterAlarms(alarms, f) {
   });
 }
 
+// ---- clutter filter map
+const CLUTTER = [['Filter bypassed', '#ffffff'], ['Bypass map in control', '#6f9fd0'], ['Filter forced on', '#e8383d']];
+
+/** One elevation segment of the clutter map as a polar picture out to 460 km. */
+function clutterMap(azimuths) {
+  const R = 150, scale = R / 460;
+  const at = (az, r) => { const t = az * Math.PI / 180; return `${(160 + r * Math.sin(t)).toFixed(1)} ${(160 - r * Math.cos(t)).toFixed(1)}`; };
+  // neighbouring degrees with the same zones are drawn as one wedge
+  const spans = [];
+  azimuths.forEach((runs, az) => {
+    const key = JSON.stringify(runs), last = spans[spans.length - 1];
+    if (last?.key === key) last.to = az + 1; else spans.push({ key, runs, from: az, to: az + 1 });
+  });
+  const wedges = spans.flatMap(({ runs, from, to }) => runs.map(([end, op], i) => {
+    const r0 = Math.min(460, i ? runs[i - 1][0] : 0) * scale, r1 = Math.min(460, end) * scale;
+    if (r1 <= r0) return '';
+    const fill = CLUTTER[op]?.[1] ?? '#888';
+    if (to - from >= 360) { // a full ring
+      return `<circle cx="160" cy="160" r="${((r0 + r1) / 2).toFixed(1)}" fill="none" stroke="${fill}" stroke-width="${(r1 - r0).toFixed(1)}"/>`;
+    }
+    const big = to - from > 180 ? 1 : 0;
+    return `<path fill="${fill}" d="M${at(from, r1)}A${r1} ${r1} 0 ${big} 1 ${at(to, r1)}L${at(to, r0)}A${r0} ${r0} 0 ${big} 0 ${at(from, r0)}Z"/>`;
+  }));
+  const rings = [100, 200, 300, 400].map((km) => `<circle cx="160" cy="160" r="${(km * scale).toFixed(1)}" class="ring"/>
+    <text x="163" y="${(160 - km * scale - 2).toFixed(1)}">${km}</text>`).join('');
+  return `<svg viewBox="0 0 320 320" class="polar" role="img" aria-label="Clutter filter map"><circle cx="160" cy="160" r="${R}" class="back"/>
+    ${wedges.join('')}${rings}<path d="M160 10V310M10 160H310" class="ring"/><text x="156" y="9">N</text></svg>`;
+}
+
 const VIEWS = {
+  clutter: {
+    title: 'Clutter Regions',
+    html(report, { segment = 0 }) {
+      const map = report.clutter;
+      if (!map) return `<div class="top">${closeButton()}</div><p>No clutter filter map in this data.</p>`;
+      const n = Math.min(segment, map.segments.length - 1);
+      return `<div class="top">${closeButton()}<span class="lock" title="Read only">🔒</span></div>
+        <div class="segs"><b>Elevation segment:</b>${map.segments.map((_, i) => `<button class="${i === n ? 'steel-btn' : 'grey-btn'}" data-act="seg${i}">${i + 1}</button>`).join('')}</div>
+        ${clutterMap(map.segments[n])}
+        <div class="legend">${CLUTTER.map(([name, fill]) => `<span style="background:${fill}">${name}</span>`).join('')}</div>
+        <p class="note">Map made ${usDate(map.time)} ${clock(map.time)} UT. Range in km. Segment 1 is the lowest.</p>`;
+    },
+  },
+  prf: {
+    title: 'PRF Control',
+    html(report, { live }) {
+      const { vcp, radial } = report;
+      if (!vcp) return `<div class="top">${closeButton()}</div><p>No VCP message in this data.</p>`;
+      const train = (t) => (t.prf ? `${t.prf} <small>×${t.pulses}</small>` : '—');
+      const doppler = (list) => {
+        if (list.every((t) => t.prf === list[0].prf && t.pulses === list[0].pulses)) return train(list[0]);
+        return list.map(train).join(' / ');
+      };
+      return `<div class="top">${closeButton()}<span class="lock" title="Read only">🔒</span></div>
+        <p><b>VCP ${vcp.number}</b>: PRF number and pulses per radial for each cut</p>
+        <div class="log"><table><thead><tr><th>Cut</th><th>Elev</th><th>Wave</th><th>Surv PRF</th><th>Doppler PRF</th><th>°/s</th></tr></thead><tbody>${vcp.cuts.map((c, i) => `<tr class="${live && radial?.cut === i + 1 ? 'lamp-ok' : ''}">
+          <td>${i + 1}</td><td>${c.angle.toFixed(1)}</td><td>${esc(c.wave)}</td><td>${train(c.surv)}</td><td>${doppler(c.doppler)}</td><td>${c.rate.toFixed(1)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="note">Where the three Doppler sectors differ they are listed 1 / 2 / 3. Whether the RPG is picking the PRF itself (PRF Mode) is not sent.</p>`;
+    },
+  },
+  console: {
+    title: 'Console Messages',
+    html(report, { live, extra }) {
+      const got = extra?.notices;
+      const body = !live ? '<p class="note">Outage notices are shown for the live radar only.</p>'
+        : !got ? '<p class="note">Reading the notices…</p>'
+          : got.error ? `<p class="error">${esc(got.error)}</p>`
+            : got.data.length ? `<div class="log"><table><thead><tr><th>Date/Time (UT)</th><th>Message</th></tr></thead><tbody>${got.data.map((m) => `<tr>
+              <td>${usDate(m.time)} ${clock(m.time).slice(0, 5)}</td><td>${esc(m.text)}</td></tr>`).join('')}</tbody></table></div>`
+              : '<p class="note">No recent notices for this radar.</p>';
+      return `<div class="top">${closeButton()}</div>${body}
+        <p class="note">Free text messages (FTM) the office sends about this radar, from the Iowa Environmental Mesonet. The RPG's own console log is not included.</p>`;
+    },
+  },
+  environ: {
+    title: 'Environmental Data',
+    html(report, { extra }) {
+      if (!extra) return `<div class="top">${closeButton()}</div><p class="note">Reading the products…</p>`;
+      const { vad, melting } = extra;
+      const kft = (ft) => (ft / 1000).toFixed(1);
+      const stamp = (t) => `${usDate(t)} ${clock(t).slice(0, 5)} UT`;
+      const layer = melting.data && meltingLayer(melting.data);
+      const melt = melting.error ? `<p class="error">${esc(melting.error)}</p>`
+        : layer ? `<table>${row('Top', `${kft(melting.data.alt + layer.top * 3.28084)} kft MSL`)}${row('Bottom', `${kft(melting.data.alt + layer.bottom * 3.28084)} kft MSL`)}</table>
+          <p class="note">From the ${stamp(melting.data.time)} melting layer product.</p>`
+          : '<p class="note">No melting layer product in the last two hours.</p>';
+      const wind = vad.error ? `<p class="error">${esc(vad.error)}</p>`
+        : vad.data?.levels.length ? `<p class="note">${stamp(vad.data.time)}</p>
+          <div class="log"><table><thead><tr><th>Height (kft MSL)</th><th>Direction</th><th>Speed (kt)</th><th>RMS (kt)</th></tr></thead><tbody>${[...vad.data.levels].reverse().map((l) => `<tr>
+            <td>${kft(l.ft)}</td><td>${String(l.dir).padStart(3, '0')}°</td><td>${l.kt}</td><td>${l.rms?.toFixed(1) ?? '—'}</td></tr>`).join('')}</tbody></table></div>`
+          : '<p class="note">No wind profile in the last two hours.</p>';
+      return `<div class="top">${closeButton()}</div><h4>Melting layer</h4>${melt}<h4>VAD wind profile</h4>${wind}`;
+    },
+  },
   vcp: {
     title: 'VCP and Mode Control',
     html(report) {
@@ -347,6 +447,8 @@ export class StatusPanel {
     this.last = null; // { report, info } on screen
     this.sweep = new Sweep();
     this.frame = 0;
+    this.segment = 0; // clutter map segment shown
+    this.extra = null; // { key, at, data }
     body.addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]')?.getAttribute('data-act');
       if (act) { this._filter(act); return; }
@@ -368,7 +470,8 @@ export class StatusPanel {
 
   _filter(act) {
     const read = (name) => this.body.querySelector(`[data-f="${name}"]`)?.value ?? '';
-    if (act === 'clear') this.filter = clearFilter();
+    if (act.startsWith('seg')) this.segment = Number(act.slice(3));
+    else if (act === 'clear') this.filter = clearFilter();
     else if (act === 'none') this.filter.off = new Set(Object.values(DEVICES));
     else {
       Object.assign(this.filter, { date: [0, 1, 2].map((i) => read(`date${i}`)), time: [0, 1, 2].map((i) => read(`time${i}`)), search: read('search') });
@@ -380,7 +483,7 @@ export class StatusPanel {
   _draw() {
     if (!this.last) return;
     const { report, info } = this.last;
-    const out = render(report, this.view, { ...info, sweep: this.sweep.now, filter: this.filter });
+    const out = render(report, this.view, { ...info, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data });
     let hci = this.body.querySelector('.hci');
     if (!hci) {
       this.body.innerHTML = `<div class="hci"><div class="main"></div>${apps()}<div class="msgs"></div></div>`;
@@ -422,8 +525,21 @@ export class StatusPanel {
   _report(report, info) {
     this.last = { report, info: { ...info, fahrenheit: this.fahrenheit() } };
     if (info.live && report.radial) this.sweep.set(report.radial);
+    this._extras(report, info);
     this._draw();
     if (info.live) this._animate();
+  }
+
+  /** Notices and products are slower to change: read apart from the radar feed. */
+  async _extras(report, { site, live }) {
+    const time = report.status?.time;
+    if (!time) return;
+    const key = live ? site : `${site}@${time}`;
+    const had = this.extra?.key === key ? this.extra : null;
+    if (had && Date.now() - had.at < EXTRAS_MS) return;
+    const entry = this.extra = { key, at: Date.now(), data: had?.data };
+    entry.data = await readExtras(site, { live, time: time + 10 * 60000 });
+    if (this.extra === entry && this.open) this._draw();
   }
 
   get open() { return !this.el.hidden; }

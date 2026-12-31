@@ -139,7 +139,8 @@ dialog input[type="number"] { width: 80px; }
 #rpg svg .steel { fill: none; stroke: #000; stroke-width: 1.5; }
 #rpg svg .wire { fill: none; stroke: #000; stroke-width: 2.5; }
 #rpg svg .wire.thin { stroke-width: 1.5; }
-#rpg svg .pole { fill: none; stroke: #b02a20; stroke-width: 5; }
+#rpg svg .pole { fill: none; stroke: #9c2b2b; stroke-width: 4.5; }
+#rpg svg .line-wire { fill: none; stroke: #101828; stroke-width: 2; }
 #rpg svg .ray { stroke: #222; stroke-width: 1; }
 #rpg svg .ray.now { stroke: #fff200; stroke-width: 3; }
 #rpg .lamp-ok { fill: #77ee4c; background: #77ee4c; stroke: #000; }
@@ -190,6 +191,15 @@ dialog input[type="number"] { width: 80px; }
 #rpg .log table { width: 100%; border-collapse: collapse; font-size: 11px; }
 #rpg .log th { text-align: left; border-bottom: 1px solid #555; padding: 1px 4px; }
 #rpg .log td { padding: 1px 4px; border-bottom: 1px solid #0004; vertical-align: top; }
+#rpg .line[data-view] { cursor: pointer; }
+#rpg .segs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+#rpg .segs button { min-width: 30px; }
+#rpg svg.polar { display: block; width: 100%; max-width: 420px; margin: 0 auto 6px; }
+#rpg svg.polar .back { fill: #d9d9d9; }
+#rpg svg.polar .ring { fill: none; stroke: #000a; stroke-width: 0.6; }
+#rpg svg.polar text { font-size: 9px; fill: #000; }
+#rpg .sub.environ table { width: 100%; max-width: 420px; border-collapse: collapse; }
+#rpg .sub.environ > table th, #rpg .sub.environ > table td { border: 1px solid #555; padding: 1px 6px; text-align: left; }
 #rpg .keyline { text-align: center; font-weight: bold; font-size: 12px; margin: 6px 0 0; }
 #rpg .sub h4 { margin: 10px 0 4px; }
 #rpg .sub.control table, #rpg .sub.performance table { width: 100%; max-width: 420px; border-collapse: collapse; background: #d4d4d4; }

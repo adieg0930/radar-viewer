@@ -1,0 +1,95 @@
+// Two Level III products that describe the radar's surroundings rather than
+// draw a picture: the VAD wind profile (48, NVW) and the melting layer (166,
+// N0M). Layouts from ICD 2620001.
+import { bunzip2 } from './bzip2.js';
+import { nexradDate } from './level2.js';
+
+const PDB = 18; // the product description block follows the message header
+
+function open(u8) {
+  const head = String.fromCharCode(...u8.subarray(0, 80));
+  const m = /(SDUS|NOUS|NXUS)\d\d [A-Z]{4} \d{6}[^\r]*\r\r\n[A-Z0-9 ]{4,6}\r\r\n/.exec(head);
+  const buf = u8.subarray(m ? m.index + m[0].length : 0);
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  return {
+    buf, dv, code: dv.getUint16(0),
+    elev: dv.getInt16(PDB + 40) * 0.1,
+    alt: dv.getInt16(PDB + 10), // radar height, ft above sea level
+    time: nexradDate(dv.getUint16(PDB + 22), dv.getInt32(PDB + 24) * 1000),
+  };
+}
+
+/** The wind profile's table: height (ft above sea level), direction, speed (kt), RMS (kt). */
+export function parseVad(u8) {
+  const { buf, dv, code, time, alt } = open(u8);
+  if (code !== 48) throw new Error(`Not a VAD wind profile (product ${code})`);
+  const levels = [];
+  let p = dv.getUint32(PDB + 98) * 2; // tabular block
+  if (p) {
+    p += 8 + 18 + 102; // its header, then a second message header and description
+    const pages = dv.getUint16(p + 2);
+    p += 4;
+    for (let n = 0; n < pages && p + 2 <= buf.length; n++) {
+      for (let len = dv.getInt16(p); len !== -1 && p + 2 + len <= buf.length; len = dv.getInt16(p)) {
+        const line = String.fromCharCode(...buf.subarray(p + 2, p + 2 + len));
+        p += 2 + len;
+        // ALT U V W DIR SPD RMS ...
+        const m = /^\s*(\d{3})\s+(?:-?[\d.]+|NA)\s+(?:-?[\d.]+|NA)\s+(?:-?[\d.]+|NA)\s+(\d{3})\s+(\d{3})\s+([\d.]+|NA)/.exec(line);
+        if (m) levels.push({ ft: +m[1] * 100, dir: +m[2], kt: +m[3], rms: m[4] === 'NA' ? null : +m[4] });
+      }
+      p += 2;
+    }
+  }
+  levels.sort((a, b) => a.ft - b.ft);
+  return { time, alt, levels };
+}
+
+/** Height (m above the radar) of the beam centre at a range, with standard refraction. */
+export const beamHeight = (range, elevDeg) => range * Math.sin(elevDeg * Math.PI / 180) + range ** 2 / (2 * (4 / 3) * 6371000);
+
+/**
+ * The melting layer is drawn as four rings on the lowest tilt: where the beam's
+ * top edge, centre (bottom), centre (top) and bottom edge cross it. The two
+ * centre rings give its bottom and top.
+ */
+export function parseMelting(u8) {
+  const opened = open(u8);
+  const { code, elev, time, alt } = opened;
+  let { buf, dv } = opened;
+  if (code !== 166) throw new Error(`Not a melting layer product (${code})`);
+  let p = dv.getUint32(PDB + 90) * 2;
+  if (!p) return { time, alt, elev, rings: [] };
+  if (buf[p] === 0x42 && buf[p + 1] === 0x5a) {
+    buf = bunzip2(buf.subarray(p));
+    dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    p = 0;
+  }
+  const layers = dv.getUint16(p + 8);
+  p += 10;
+  const rings = [];
+  for (let n = 0; n < layers && p + 6 <= buf.length; n++) {
+    const end = p + 6 + dv.getUint32(p + 2);
+    p += 6;
+    while (p + 2 <= end && p + 2 <= buf.length) {
+      const packet = dv.getUint16(p);
+      if (packet === 0x0802) { p += 6; continue; } // colour of the next ring
+      if (packet !== 0x0e03) break;
+      const points = [[dv.getInt16(p + 4), dv.getInt16(p + 6)]];
+      const bytes = dv.getUint16(p + 8);
+      p += 10;
+      for (let k = 0; k < bytes; k += 4) points.push([dv.getInt16(p + k), dv.getInt16(p + k + 2)]);
+      p += bytes;
+      const ranges = points.map(([i, j]) => Math.hypot(i, j) * 250).sort((a, b) => a - b); // quarter km
+      rings.push(ranges[ranges.length >> 1]);
+    }
+    p = end;
+  }
+  rings.sort((a, b) => a - b);
+  return { time, alt, elev, rings };
+}
+
+/** Bottom and top of the melting layer in metres above the radar, or null. */
+export function meltingLayer({ rings, elev }) {
+  if (rings.length !== 4) return null;
+  return { bottom: beamHeight(rings[1], elev), top: beamHeight(rings[2], elev) };
+}

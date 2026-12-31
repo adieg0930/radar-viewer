@@ -210,9 +210,17 @@ Control (tap the radome or VCP table), RDA Alarms with device and text filters,
 RDA Control and RDA Performance Data. Live, it follows the real-time feed; in
 the archive it shows the volume on screen. The radar sends the wording of an
 alarm only when the alarm starts or clears, so usually only its group is known.
-Settings the RPG keeps to itself (switching modes, PRF mode, precipitation
-status, load shed, console messages and the like) show as N/A, and nothing here
-can control a radar.
+
+Also: Clutter Regions (the radar's clutter filter map), PRF Control (PRF number
+and pulses for each cut), Environmental Data (the melting layer and VAD wind
+profile, from Level III) and Console Messages (the office's free text outage
+notices, from the Iowa Environmental Mesonet).
+
+What shows as N/A (RPG state, mode switching, PRF mode, precipitation status,
+load shed and the like) is not in any feed the browser can read. The NWS
+publishes the RPG's General Status Message and Radar Status Log on
+tgftp.nws.noaa.gov, but that server does not allow other web pages to read it.
+Nothing here can control a radar.
 
 ## Color tables
 

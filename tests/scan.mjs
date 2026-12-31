@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { readProduct, parseCells, parseMesos } from '../js/scan/products.js';
 import * as T from '../js/scan/tables.js';
 import { ScanData, strikeRate, trendWindow } from '../js/scan/data.js';
-import { ModelPoints, envUrl } from '../js/scan/env.js';
+import { ModelPoints, envUrl, envAt } from '../js/scan/env.js';
 import { beamAt, yScale } from '../js/scan/trend.js';
 import { parseLevel3 } from '../js/decode/level3.js';
 
@@ -90,6 +90,16 @@ assert.ok(Math.abs(beamAt(0.5, 60).center - 5.8) < 0.1, `${beamAt(0.5, 60).cente
 
 // model request: several points at once
 assert.match(envUrl([['35.25', '-97.50'], ['35.50', '-97.00']], '2013-05-20'), /latitude=35\.25,35\.50&longitude=-97\.50,-97\.00&/);
+
+assert.match(envUrl([['35.25', '-97.50']], '2013-12-31'), /start_date=2013-12-31&end_date=2014-01-01&/);
+
+// model values change between the hours
+const two = { hourly: { time: [0, 3600], cape: [1000, 2000], freezing_level_height: [4000, null] } };
+assert.equal(envAt(two, 0).cape, 1000);
+assert.equal(envAt(two, 900000).cape, 1250);
+assert.equal(envAt(two, 3600000).cape, 2000);
+assert.equal(envAt(two, 9000000).cape, 2000);
+assert.equal(envAt(two, 900000).frz, 4000);
 
 // loading an hour of volumes, with everything but the radar files faked
 const at = Date.UTC(2013, 4, 20, 20, 16, 43);

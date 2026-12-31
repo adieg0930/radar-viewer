@@ -11,17 +11,31 @@ export function envUrl(points, day, now = Date.now()) {
   const vars = ['cape', 'freezing_level_height', 'wind_speed_10m', 'wind_direction_10m',
     ...LEVELS.flatMap((p) => [`wind_speed_${p}hPa`, `wind_direction_${p}hPa`, `geopotential_height_${p}hPa`])].join(',');
   const old = now - Date.parse(day) > 4 * 86400000;
+  const after = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10); // for times after 23Z
   const base = old ? 'https://historical-forecast-api.open-meteo.com/v1/forecast' : 'https://api.open-meteo.com/v1/gfs';
   return `${base}?latitude=${points.map((p) => p[0]).join(',')}&longitude=${points.map((p) => p[1]).join(',')}`
-    + `&start_date=${day}&end_date=${day}&timeformat=unixtime&wind_speed_unit=ms&hourly=${vars}`;
+    + `&start_date=${day}&end_date=${after}&timeformat=unixtime&wind_speed_unit=ms&hourly=${vars}`;
 }
 
-/** Values for the hour nearest `time` from one location of an Open-Meteo reply. */
+/**
+ * Values at `time` from one location of an Open-Meteo reply, blended between
+ * the hourly values either side so they change from one volume scan to the next.
+ */
 export function envAt(json, time) {
   const h = json.hourly;
   if (!h?.time?.length) return null;
   let k = 0;
-  h.time.forEach((t, i) => { if (Math.abs(t * 1000 - time) < Math.abs(h.time[k] * 1000 - time)) k = i; });
+  h.time.forEach((t, i) => { if (t * 1000 <= time) k = i; });
+  const next = Math.min(k + 1, h.time.length - 1);
+  const span = (h.time[next] - h.time[k]) * 1000;
+  const f = span ? Math.max(0, Math.min(1, (time - h.time[k] * 1000) / span)) : 0;
+  const a = hourValues(json, k), b = hourValues(json, next);
+  return Object.fromEntries(Object.keys(a).map((key) => [key,
+    a[key] === null || b[key] === null ? (f < 0.5 ? a : b)[key] : a[key] + (b[key] - a[key]) * f]));
+}
+
+function hourValues(json, k) {
+  const h = json.hourly;
   const ground = json.elevation ?? 0;
   const wind = (speed, dir, z) => {
     if (speed == null || dir == null || z == null) return null;

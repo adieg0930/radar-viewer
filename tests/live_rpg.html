@@ -10,7 +10,10 @@ import { readRpg } from '../js/decode/rpg.js';
 const q = new URLSearchParams(location.search);
 // ?panel=KXXX shows the real status panel fed by that radar's live data
 if (q.get('panel')) {
-  const { StatusPanel } = await import('../js/rpg/panel.js');
+  // skip whatever older copy of the modules the browser still holds
+  await Promise.all(['rpg/panel', 'rpg/status', 'rpg/extras', 'decode/l3info', 'decode/rpgstat', 'decode/rpg']
+    .map((f) => fetch(`../js/${f}.js`, { cache: 'no-cache' })));
+  const { StatusPanel } = await import('../js/rpg/panel.js').catch((e) => { document.body.textContent = `load failed: ${e.message}`; throw e; });
   const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `../css/style.css?${Date.now()}` });
   document.head.append(css);
   const el = Object.assign(document.createElement('aside'), { id: 'rpg' });

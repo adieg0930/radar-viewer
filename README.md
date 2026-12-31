@@ -174,7 +174,7 @@ volume its VIL ran about 12% under the radar's own VIL in strong cores.
 
 ## Storm overlays (experimental)
 
-Two buttons add storm-by-storm analysis. Storm positions, IDs and motion come from the radar's own storm table (NCR); everything else
+Turn on **Options → Experimental** to show the Inflow, Updraft and Collapse buttons, which add storm-by-storm analysis. Storm positions, IDs and motion come from the radar's own storm table (NCR); everything else
 from Level II. Neither overlay has been verified against a set of past events, and neither is a tornado or severe-weather forecast.
 
 **Inflow** draws an arrow from the centre of the heavy rain (high KDP, green dot) to the centre of the big drops (high ZDR, pink dot) on

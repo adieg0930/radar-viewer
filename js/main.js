@@ -30,7 +30,7 @@ const store = {
 };
 
 const DEFAULT_OPTS = { smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
-  env: true, fahrenheit: false, cwa: true, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500 };
+  env: true, fahrenheit: false, cwa: true, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
 
 const state = {
   site: store.get('site', 'KPAH'),
@@ -621,6 +621,16 @@ function setStorms(which, on) {
   syncStormButtons();
   if (which !== 'inflow') storms.request = '';
   syncLegend(); draw(); queueStorms(0);
+}
+/** The experimental overlays have buttons only while switched on in Options. */
+function syncExperimental() {
+  const on = state.opts.experimental;
+  for (const id of ['btnInflow', 'btnPulse', 'btnCollapse']) $(id).hidden = !on;
+  if (!on) {
+    for (const which of ['inflow', 'pulse', 'collapse']) { state[which] = false; store.set(which, false); }
+    storms.clear(); // stop reading volumes for them
+  }
+  syncStormButtons();
 }
 function syncStormButtons() {
   $('btnInflow').classList.toggle('on', state.inflow);
@@ -1516,7 +1526,8 @@ function wireUi() {
       const k = el.dataset.opt;
       state.opts[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
       store.set('opts', state.opts);
-      if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
+      if (k === 'experimental') { syncExperimental(); syncLegend(); draw(); }
+      else if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };
   }
   $('stormFromRadar').onclick = stormFromRadar;
@@ -1567,7 +1578,7 @@ function wireUi() {
   $('btnInflow').onclick = () => { setStorms('inflow', !state.inflow); $('btnInflow').blur(); };
   $('btnPulse').onclick = () => { setStorms('pulse', !state.pulse); $('btnPulse').blur(); };
   $('btnCollapse').onclick = () => { setStorms('collapse', !state.collapse); $('btnCollapse').blur(); };
-  syncStormButtons();
+  syncExperimental();
   $('btnMetar').classList.toggle('on', state.metar);
   $('btnMetar').onclick = () => setMetar(!state.metar);
   $('metarText').onclick = () => { metarPick = null; draw(); };

@@ -121,8 +121,8 @@ columns, coloring thresholds, sorting and trend graphs.
 Where the values come from:
 
 - Storm and meso attributes: the radar's own NCR and NMD products.
-- cape, sreh: GFS via Open-Meteo at the cell (sreh is computed, 0-3 km, Bunkers right mover).
-  Blended between hourly values; cells within about 28 km share a model point.
+- cape, sreh: HRRR/GFS via Open-Meteo at the cell (sreh is computed, 0-3 km, Bunkers right mover).
+  Blended between hourly values; cells within about 11 km share a model point.
 - polh, svrwx, hvyPr: from digital VIL resampled to 4 km. East of 85°W polh and svrwx use the AWIPS
   regression. West of it they use AWIPS's VIL-only values, marked `*`, because the western
   regression as published gives nonsense with metric freezing levels.

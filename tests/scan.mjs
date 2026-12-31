@@ -172,4 +172,14 @@ const spent = new ModelPoints(async () => { asked++; return { ok: false, status:
 await assert.rejects(spent.at([{ lat: 37, lon: -88.75 }], at), /request limit/);
 await assert.rejects(spent.at([{ lat: 36, lon: -88.75 }], at), /request limit/);
 assert.equal(asked, 1);
+assert.ok(spent.blockedUntil - Date.now() > 500000);
+const busy = new ModelPoints(async () => ({ ok: false, status: 429, json: async () => ({ reason: 'Minutely API request limit exceeded.' }) }));
+await assert.rejects(busy.at([{ lat: 37, lon: -88.75 }], at), /request limit/);
+assert.ok(busy.blockedUntil - Date.now() <= 60000);
+
+// cells about 20 km apart get their own model values
+const urls = [];
+const fine = new ModelPoints(async (url) => { urls.push(url); return { ok: true, json: async () => [{}, {}] }; });
+await fine.at([{ lat: 37.0, lon: -88.7 }, { lat: 37.2, lon: -88.7 }], at);
+assert.match(urls[0], /latitude=37\.00,37\.20&/);
 console.log('scan: ok');

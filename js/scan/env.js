@@ -4,7 +4,7 @@ import { helicity } from './tables.js';
 
 // the free service counts every variable toward its daily limit, so only what SRH needs
 const LEVELS = [1000, 950, 925, 900, 850, 800, 700, 600, 500, 450, 400];
-const STEP = 0.25; // degrees; cells closer than this share a model point
+const STEP = 0.1; // degrees (about 11 km); cells closer than this share a model point
 const snap = (v) => (Math.round(v / STEP) * STEP).toFixed(2);
 
 export function envUrl(points, day, now = Date.now()) {
@@ -78,7 +78,9 @@ export class ModelPoints {
   fetch(ids, day) {
     const reply = this.request(envUrl(ids.map((k) => k.split(',')), day)).then(async (r) => {
       if (r.status === 429) {
-        this.blockedUntil = Date.now() + 600000;
+        // the per-minute limit clears quickly; the hourly and daily ones do not
+        const reason = await r.json?.().then((j) => j.reason, () => '');
+        this.blockedUntil = Date.now() + (/minutely/i.test(reason) ? 60000 : 600000);
         throw new Error('model service request limit reached');
       }
       if (!r.ok) throw new Error(`model service error ${r.status}`);

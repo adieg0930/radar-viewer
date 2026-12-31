@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warning feed check</title>
+<pre id="out">reading…</pre>
+<script type="module">
+  // Reads the live warning feeds the way the viewer does and lists what came back.
+  import { AlertFeed, shapeIndex, productText } from '../js/warn/feed.js';
+  const json = async (n) => (await fetch(`../data/${n}`, { cache: 'no-cache' })).json();
+  const feed = new AlertFeed({ shapes: async () => shapeIndex(await json('county_names.json'), await json('zones.json')) });
+  const lines = [];
+  const show = (s) => { lines.push(s); document.getElementById('out').textContent = lines.join('\n'); };
+  for (const [title, time, live] of [['now', Date.now(), true], ['2026-05-20 22:00Z', Date.parse('2026-05-20T22:00:00Z'), false]]) {
+    const { alerts, failed } = await feed.at(time, live);
+    const count = {};
+    for (const a of alerts) count[a.group] = (count[a.group] ?? 0) + 1;
+    show(`${title}: ${alerts.length} alerts ${JSON.stringify(count)} failed: ${failed.join(', ') || 'none'}`);
+    const a = alerts.find((x) => x.productId);
+    if (a) {
+      try { show(`  text of ${a.label}: ${(await productText(a.productId)).trim().replace(/\s+/g, ' ').slice(0, 80)}`); }
+      catch (e) { show(`  text failed: ${e.message}`); }
+    }
+  }
+  show('done');
+</script>

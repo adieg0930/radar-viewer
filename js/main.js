@@ -144,6 +144,8 @@ const rapid = new RapidScan({
 function timelineFrames(keys) {
   const frames = keys.map((key) => ({ key, time: keyTime(key) }));
   if (!rapidActive() || rapid.site !== state.site || !rapid.summary) return frames;
+  // if the chunk feed has stalled and a whole newer volume is out, show that instead
+  if (frames.length && frames[frames.length - 1].time > rapid.summary.time) return frames;
   const older = frames.filter((f) => !rapid.scanTime || f.time < rapid.scanTime - 30000);
   return [...(state.count > 1 ? older.slice(1 - state.count) : []), { key: rapid.key, time: rapid.summary.time }];
 }

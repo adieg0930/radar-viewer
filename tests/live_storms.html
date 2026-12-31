@@ -48,7 +48,7 @@
     if (which !== 'Z') {
       const phi = sweepField(vol, sweep, 'PHI'), rho = sweepField(vol, sweep, 'RHO');
       const cc = resample(rho, zdr);
-      const data = which === 'ZDR' ? zdr.data : resample({ ...phi, data: kdp(phi, sweepField(vol, sweep, 'REF'), rho) }, zdr);
+      const data = which === 'ZDR' ? zdr.data : resample({ ...phi, data: kdp(phi, resample(f, phi), resample(rho, phi)) }, zdr);
       f = { ...zdr, data: Float32Array.from(data, (v, i) => (isValid(v) && cc[i] >= 0.93 ? v : -9999)) };
     }
     const km = (p) => { const v = inverse(vol.site.lat, vol.site.lon, p.lat, p.lon); const a = (v.az * Math.PI) / 180; return [(v.s / 1000) * Math.sin(a), (v.s / 1000) * Math.cos(a)]; };

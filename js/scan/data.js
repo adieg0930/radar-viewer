@@ -151,7 +151,11 @@ export class ScanData {
     if (cached) return cached;
     let ok = true;
     const attempt = async (what, run) => {
-      try { return await run(); } catch { ok = false; problems.add(`${what} unavailable`); return null; }
+      try { return await run(); } catch (e) {
+        ok = false;
+        problems.add(/request limit/.test(e.message) ? e.message : `${what} unavailable`);
+        return null;
+      }
     };
     const places = volume.cells;
     const [env, lightning, counties] = await Promise.all([

@@ -2,7 +2,8 @@
 // 700 mb wind) from Open-Meteo, several points to a request.
 import { helicity } from './tables.js';
 
-const LEVELS = [1000, 975, 950, 925, 900, 875, 850, 800, 750, 700, 650, 600, 550, 500, 450, 400];
+// the free service counts every variable toward its daily limit, so only what SRH needs
+const LEVELS = [1000, 950, 925, 900, 850, 800, 700, 600, 500, 450, 400];
 const STEP = 0.25; // degrees; cells closer than this share a model point
 const snap = (v) => (Math.round(v / STEP) * STEP).toFixed(2);
 
@@ -47,6 +48,7 @@ export class ModelPoints {
   constructor(request = (url) => fetch(url)) {
     this.request = request;
     this.cache = new Map(); // "lat,lon,day" -> Promise<location json>
+    this.blockedUntil = 0; // set when the service says the request limit is used up
   }
 
   /** Environment for each {lat, lon}; null where the service has nothing. */
@@ -54,12 +56,17 @@ export class ModelPoints {
     const day = new Date(time).toISOString().slice(0, 10);
     const id = (p) => `${snap(p.lat)},${snap(p.lon)},${day}`;
     const missing = [...new Set(places.map(id).filter((k) => !this.cache.has(k)))];
+    if (missing.length && Date.now() < this.blockedUntil) throw new Error('model service request limit reached');
     for (let i = 0; i < missing.length; i += 40) this.fetch(missing.slice(i, i + 40), day);
     return Promise.all(places.map((p) => this.cache.get(id(p)).then((j) => envAt(j, time))));
   }
 
   fetch(ids, day) {
     const reply = this.request(envUrl(ids.map((k) => k.split(',')), day)).then(async (r) => {
+      if (r.status === 429) {
+        this.blockedUntil = Date.now() + 600000;
+        throw new Error('model service request limit reached');
+      }
       if (!r.ok) throw new Error(`model service error ${r.status}`);
       const j = await r.json();
       return Array.isArray(j) ? j : [j];

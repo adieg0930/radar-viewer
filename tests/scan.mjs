@@ -156,4 +156,10 @@ assert.notEqual(updates.at(-1).current.cells[0].polh, null);
 // a time with nothing near it
 await data.load('KTLX', at + 2 * 3600000, (u) => updates.push(u));
 assert.equal(updates.at(-1).current, null);
+// once the service says the limit is used up, stop asking for a while
+let asked = 0;
+const spent = new ModelPoints(async () => { asked++; return { ok: false, status: 429 }; });
+await assert.rejects(spent.at([{ lat: 37, lon: -88.75 }], at), /request limit/);
+await assert.rejects(spent.at([{ lat: 36, lon: -88.75 }], at), /request limit/);
+assert.equal(asked, 1);
 console.log('scan: ok');

@@ -132,7 +132,7 @@ from the Iowa Environmental Mesonet and is not a substitute for official NWS ale
 **Options → CWA boundaries** turns the county warning area outlines on or off.
 **Options → Counties** and **CWA boundaries** each have a line color and thickness control.
 The CWA color marks the office whose area holds the radar on screen; the other offices are gray.
-On MRMS grids, which belong to no one radar, every office is gray.
+On MRMS grids, which belong to no one radar, every office gets the CWA color.
 **Options → Bottom-right menu** (on by default) shows or hides the stack of buttons in that corner.
 **Options → Radar info** (on by default) puts the VCP, gate and azimuth spacing and the scan's largest value top left.
 **Options → Melting layer** draws the four rings of the radar's Level III ML product for the tilt on screen,

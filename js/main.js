@@ -1148,10 +1148,11 @@ function render() {
   panelRects().forEach((rect, i) => {
     const panel = state.panels[i];
     const colors = panel.field ? colorsFor(panel.field.table) : null;
-    // a national MRMS grid belongs to no one radar, so no office is singled out on it
+    // a national MRMS grid belongs to no one radar, so every office gets the chosen color
     const national = !!mrmsOf(panel.product);
-    if (L.cwaLit) L.cwaLit.color = rgba(national ? CWA_OTHER : o.cwaColor);
-    if (L.cwa) L.cwa.color = rgba(national || L.cwaLit ? CWA_OTHER : o.cwaColor);
+    if (L.cwaLit) L.cwaLit.color = rgba(o.cwaColor);
+    // with no office to single out, every outline keeps the chosen color
+    if (L.cwa) L.cwa.color = rgba(L.cwaLit && !national ? CWA_OTHER : o.cwaColor);
     map.drawPanel({ x: Math.round(rect.x * dpr), y: Math.round(rect.y * dpr), w: Math.round(rect.w * dpr), h: Math.round(rect.h * dpr) },
       { cx: state.view.cx, cy: state.view.cy, scale: worldPx() * dpr }, panel.field, colors, o.smooth);
     ctx.save();

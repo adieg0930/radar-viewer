@@ -21,6 +21,7 @@ export function merge(report, got) {
   report.alarms.length = Math.min(report.alarms.length, 40);
   if (got.performance) report.performance = got.performance;
   if (got.vcp) report.vcp = got.vcp;
+  if (got.prf) report.prf = got.prf;
   if (got.clutter) report.clutter = got.clutter;
   if (got.radial) report.radial = got.radial;
   return report;

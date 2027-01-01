@@ -211,8 +211,12 @@ RDA Control and RDA Performance Data. Live, it follows the real-time feed; in
 the archive it shows the volume on screen. The radar sends the wording of an
 alarm only when the alarm starts or clears, so usually only its group is known.
 
-Also: Clutter Regions (the radar's clutter filter map), PRF Control (PRF number
-and pulses for each cut), Environmental Data (the melting layer and VAD wind
+RDA Alarms also lists the radar's past alarms, with times, from the National
+Weather Service radar service (api.weather.gov; live radar only).
+
+Also: Clutter Regions (the radar's clutter filter map), PRF Control (for each
+cut, the pulse rate in Hz from the radar's own PRF table, the range it covers,
+the PRF number and pulses), Environmental Data (the melting layer and VAD wind
 profile, from Level III) and Console Messages (the office's free text outage
 notices, from the Iowa Environmental Mesonet).
 

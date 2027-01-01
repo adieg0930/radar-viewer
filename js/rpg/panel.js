@@ -39,6 +39,8 @@ const DEVICES = { TowerUtilities: 'UTL', Pedestal: 'PED', Transmitter: 'XMT', Re
 const LEVELS = { Secondary: ['SEC', 'na'], MaintenanceRequired: ['MR', 'warn'], MaintenanceMandatory: ['MM', 'orange'], Inoperative: ['INOP', 'bad'] };
 const alarmTone = (a) => (a.cleared ? 'ok' : (LEVELS[a.severity]?.[1] ?? 'bad'));
 const CLEAR_AIR = [31, 32, 35];
+// how the weather service's alarm history names each entry's level
+const PAST = { cleared: 'ok', secondary: 'na', required: 'warn', mandatory: 'orange', inoperative: 'bad' };
 
 // ------------------------------------------------------------ the main screen
 const text = (x, y, value, cls = '') => `<text x="${x}" y="${y}" class="${cls}">${esc(value)}</text>`;
@@ -263,6 +265,23 @@ export function filterAlarms(alarms, f) {
   });
 }
 
+/** Past alarms from the weather service, under the ones the radar itself sent. */
+function alarmHistory(got, live, filter) {
+  const note = (t) => `<p class="note">${t}</p>`;
+  const body = !live ? note('Past alarms are listed for the live radar only.')
+    : !got ? note('Reading the alarm history…')
+      : got.error ? `<p class="error">${esc(got.error)}</p>`
+        : !got.data.length ? note('No past alarms are listed for this radar.') : (() => {
+          // the history names no device, so the device boxes leave it alone
+          const list = filterAlarms(got.data.map((a) => ({ ...a, code: '' })), filter);
+          if (!list.length) return note('No past alarms match the filter.');
+          return `<div class="log"><table><thead><tr><th>Date/Time (UT)</th><th>Level</th><th>Description</th></tr></thead><tbody>${list.slice(0, 200).map((a) => `<tr class="lamp-${PAST[a.status] ?? 'blank'}">
+            <td>${usDate(a.time)} ${clock(a.time)}</td><td>${esc(a.status.toUpperCase())}</td><td>${esc(a.text)}</td></tr>`).join('')}</tbody></table></div>
+            ${note(`Back to ${usDate(got.data[got.data.length - 1].time)}, from the National Weather Service radar service. It names no device or code, so the device boxes do not apply here.`)}`;
+        })();
+  return `<h4>Alarm history</h4>${body}`;
+}
+
 // ---- clutter filter map
 const CLUTTER = [['Filter bypassed', '#ffffff'], ['Bypass map in control', '#6f9fd0'], ['Filter forced on', '#e8383d']];
 
@@ -309,18 +328,25 @@ const VIEWS = {
   prf: {
     title: 'PRF Control',
     html(report, { live }) {
-      const { vcp, radial } = report;
+      const { vcp, radial, prf } = report;
       if (!vcp) return `<div class="top">${closeButton()}</div><p>No VCP message in this data.</p>`;
-      const train = (t) => (t.prf ? `${t.prf} <small>×${t.pulses}</small>` : '—');
+      // a staggered cut places echoes 1.5 times as far as its listed rate alone would
+      const train = (t, wave, stretch = 1) => {
+        if (!t.prf) return '—';
+        const hz = prf?.[wave]?.[t.prf - 1];
+        return hz ? `<b>${Math.round(hz)} Hz</b><br><small>${Math.round(149896.229 / hz * stretch)} km · #${t.prf} ×${t.pulses}</small>`
+          : `${t.prf} <small>×${t.pulses}</small>`;
+      };
+      const surv = (c) => (c.wave === 'SPP' ? train(c.surv, 5, 1.5) : train(c.surv, 1));
       const doppler = (list) => {
-        if (list.every((t) => t.prf === list[0].prf && t.pulses === list[0].pulses)) return train(list[0]);
-        return list.map(train).join(' / ');
+        if (list.every((t) => t.prf === list[0].prf && t.pulses === list[0].pulses)) return train(list[0], 2);
+        return list.map((t) => train(t, 2)).join('<br>');
       };
       return `<div class="top">${closeButton()}<span class="lock" title="Read only">🔒</span></div>
-        <p><b>VCP ${vcp.number}</b>: PRF number and pulses per radial for each cut</p>
+        <p><b>VCP ${vcp.number}</b>: ${prf ? 'pulse rate, range, then PRF number × pulses per radial' : 'PRF number and pulses per radial for each cut'}</p>
         <div class="log"><table><thead><tr><th>Cut</th><th>Elev</th><th>Wave</th><th>Surv PRF</th><th>Doppler PRF</th><th>°/s</th></tr></thead><tbody>${vcp.cuts.map((c, i) => `<tr class="${live && radial?.cut === i + 1 ? 'lamp-ok' : ''}">
-          <td>${i + 1}</td><td>${c.angle.toFixed(1)}</td><td>${esc(c.wave)}</td><td>${train(c.surv)}</td><td>${doppler(c.doppler)}</td><td>${c.rate.toFixed(1)}</td></tr>`).join('')}</tbody></table></div>
-        <p class="note">Where the three Doppler sectors differ they are listed 1 / 2 / 3. Whether the RPG is picking the PRF itself (PRF Mode) is not sent.</p>`;
+          <td>${i + 1}</td><td>${c.angle.toFixed(1)}</td><td>${esc(c.wave)}</td><td>${surv(c)}</td><td>${doppler(c.doppler)}</td><td>${c.rate.toFixed(1)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="note">${prf ? 'Range is how far an echo can be and still be placed correctly. Rates are from the radar\'s own PRF table. ' : ''}Where the three Doppler sectors differ they are listed one under another. Whether the RPG is picking the PRF itself (PRF Mode) is not sent.</p>`;
     },
   },
   console: {
@@ -409,7 +435,7 @@ const VIEWS = {
   },
   alarms: {
     title: 'RDA Alarms',
-    html(report, { live, since, filter = clearFilter() }) {
+    html(report, { live, since, extra, filter = clearFilter() }) {
       const s = report.status;
       const list = filterAlarms(report.alarms, filter);
       const box = (d) => `<label><input type="checkbox" data-dev="${d}"${filter.off.has(d) ? '' : ' checked'}>${d}</label>`;
@@ -428,7 +454,8 @@ const VIEWS = {
           ${list.length ? '' : `<p class="note">${report.alarms.length ? 'No alarms match the filter.'
     : `The radar sends an alarm's wording only when it starts or clears. None received ${live ? `since ${clock(since)} UT` : 'in this volume'}.`}</p>`}
         </div>
-        <p class="keyline">Type: E = Edge Detect, O = Occurrence, F = Filtered Occurrence</p>`;
+        <p class="keyline">Type: E = Edge Detect, O = Occurrence, F = Filtered Occurrence</p>
+        ${alarmHistory(extra?.history, live, filter)}`;
     },
   },
   control: {

@@ -119,7 +119,27 @@ export function parseClutter(dv) {
   return { time, segments };
 }
 
-const PARSERS = { 2: parseStatus, 3: parsePerformance, 5: parseVcp };
+/**
+ * The pulse repetition frequencies the radar can use (message 32), in Hz, by
+ * waveform: 1 surveillance, 2 Doppler, 5 staggered pulse pair. A VCP's PRF
+ * number n means the n-th entry of its waveform's list.
+ */
+export function parsePrf(dv) {
+  if (dv.byteLength < 4) return null;
+  const tables = {};
+  let p = 4;
+  for (let w = dv.getUint16(0); w > 0; w--) {
+    if (p + 4 > dv.byteLength) return null;
+    const wave = dv.getUint16(p), count = dv.getUint16(p + 2);
+    p += 4;
+    if (p + count * 4 > dv.byteLength) return null;
+    tables[wave] = Array.from({ length: count }, (_, i) => dv.getUint32(p + 4 * i) / 1000);
+    p += count * 4;
+  }
+  return Object.keys(tables).length ? tables : null;
+}
+
+const PARSERS = { 2: parseStatus, 3: parsePerformance, 5: parseVcp, 32: parsePrf };
 
 /**
  * Read decompressed Level II records, adding what they hold to `into`:
@@ -180,6 +200,7 @@ export function readRpg(records, into = { status: [], performance: null, vcp: nu
         const time = nexradDate(dv.getUint16(pos + 18), dv.getUint32(pos + 20));
         if (msg && type === 2) into.status.push({ time, ...msg });
         else if (msg && type === 3) into.performance = { time, ...msg };
+        else if (msg && type === 32) into.prf = msg;
         else if (msg) into.vcp = msg;
       }
       pos += 2432;

@@ -1,6 +1,7 @@
 // What the status window shows beyond the Level II messages: the office's
 // outage notices (IEM's copy of the FTM text product), three Level III products
-// (VAD wind profile, melting layer, hour's rain), and the RPG's own status
+// (VAD wind profile, melting layer, hour's rain), the weather service's list of
+// past radar alarms, and the RPG's own status
 // message and status log. NOAA's server for those two does not let a web page
 // read it, so they come through our relay (relay/worker.js).
 import { listL3, latest, fetchObject } from '../data/s3.js';
@@ -52,6 +53,21 @@ async function statusLog(site) {
   return summary.to && Date.now() - summary.to < LOG_STALE_MS ? { lines, ...summary } : null;
 }
 
+/** The weather service's list of one radar's alarms, newest first. */
+export function parseAlarmHistory(json) {
+  return (json?.['@graph'] ?? [])
+    .map((a) => ({ time: Date.parse(a.timestamp), status: String(a.status ?? ''), text: String(a.message ?? '') }))
+    .filter((a) => Number.isFinite(a.time) && a.text)
+    .sort((a, b) => b.time - a.time);
+}
+
+async function alarmHistory(site) {
+  const res = await fetch(`https://api.weather.gov/radar/stations/${site}/alarms`, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`Alarm history: HTTP ${res.status}`);
+  return parseAlarmHistory(await res.json());
+}
+
 /** The newest product of one kind at or before `time`, if within two hours of it. */
 async function product(site, code, time, parse) {
   const [key] = await latest((t) => listL3(site, code, t), time, 1);
@@ -61,8 +77,8 @@ async function product(site, code, time, parse) {
 }
 
 /**
- * Each part is { data } or { error }. Notices and the RPG's own files are only
- * read for the live radar: only the newest are kept where they come from.
+ * Each part is { data } or { error }. Notices, the alarm history and the RPG's own files
+ * are only read for the live radar: only the newest are kept where they come from.
  */
 export async function readExtras(site, { live, time }) {
   const at = live ? Date.now() : time;
@@ -73,7 +89,8 @@ export async function readExtras(site, { live, time }) {
     product(site, 'DAA', at, parseAccum),
     live ? statusMessage(site) : Promise.resolve(null),
     live ? statusLog(site) : Promise.resolve(null),
+    live ? alarmHistory(site) : Promise.resolve(null),
   ]);
-  const [list, vad, melting, rain, gsm, log] = parts.map((p) => (p.status === 'fulfilled' ? { data: p.value } : { error: p.reason.message }));
-  return { notices: list, vad, melting, rain, gsm, log };
+  const [list, vad, melting, rain, gsm, log, history] = parts.map((p) => (p.status === 'fulfilled' ? { data: p.value } : { error: p.reason.message }));
+  return { notices: list, vad, melting, rain, gsm, log, history };
 }

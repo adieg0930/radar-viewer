@@ -1,8 +1,9 @@
 // Radar status messages, alarm decoding and following the chunk feed.
-import { Sweep, filterAlarms } from '../js/rpg/panel.js';
+import { Sweep, filterAlarms, render } from '../js/rpg/panel.js';
+import { parseAlarmHistory } from '../js/rpg/extras.js';
 import assert from 'node:assert/strict';
 import { parseGsm, parseStatusLog, summarizeLog } from '../js/decode/rpgstat.js';
-import { readRpg, parseStatus, parseVcp } from '../js/decode/rpg.js';
+import { readRpg, parseStatus, parseVcp, parsePrf } from '../js/decode/rpg.js';
 import { LiveStatus, emptyReport, merge, newReport } from '../js/rpg/status.js';
 
 const DAY = 20000; // any modified Julian date
@@ -62,6 +63,33 @@ merge(report, readRpg([frame(2, words(120, { 0: 16, 2: 2 }), 9000)], emptyReport
 assert.equal(report.status.operability, 'On-line');
 assert.equal(report.alarms.length, 2);
 assert.equal(report.vcp.number, 212);
+
+// the PRF table (message 32), and PRF Control drawing from it
+const table = (wave, rates) => { const u8 = new Uint8Array(4 + 4 * rates.length), dv = new DataView(u8.buffer); dv.setUint16(0, wave); dv.setUint16(2, rates.length); rates.forEach((hz, i) => dv.setUint32(4 + 4 * i, Math.round(hz * 1000))); return [...u8]; };
+const prfBody = new Uint8Array([0, 3, 0, 0, ...table(1, [321.89, 349.65]), ...table(2, [446.43, 802.14, 857.14, 925.93]), ...table(5, [574.315, 618.129])]);
+const prf = parsePrf(new DataView(prfBody.buffer));
+assert.deepEqual(prf[1], [321.89, 349.65]);
+assert.equal(prf[2][3], 925.93);
+assert.equal(parsePrf(new DataView(prfBody.buffer, 0, 12)), null); // cut short
+assert.deepEqual(readRpg([frame(32, prfBody)], emptyReport()).prf, prf);
+const cut = (wave, surv, doppler) => ({ angle: 0.5, wave, rate: 20, surv: { prf: surv, pulses: 15 }, doppler: doppler.map((p) => ({ prf: p, pulses: p ? 40 : 0 })) });
+const shown = render({ status: {}, prf, vcp: { number: 215, cuts: [cut('CS', 1, [0, 0, 0]), cut('CD', 0, [4, 4, 4]), cut('SPP', 2, [0, 0, 0])] } }, 'prf', {}).main;
+assert.match(shown, /322 Hz<\/b><br><small>466 km · #1 ×15/);
+assert.match(shown, /926 Hz<\/b><br><small>162 km · #4 ×40/);
+assert.match(shown, /618 Hz<\/b><br><small>364 km · #2 ×15/);
+assert.match(render({ status: {}, vcp: { number: 215, cuts: [cut('CS', 1, [0, 0, 0])] } }, 'prf', {}).main, /1 <small>×15/); // no table: numbers only
+
+// past alarms from the weather service
+const past = parseAlarmHistory({ '@graph': [
+  { status: 'cleared', message: 'RPG LINK INITIALIZATION ERROR', timestamp: '2026-12-20T13:43:20+00:00' },
+  { status: 'mandatory', message: 'GENERATOR SHELTER TEMP EXTREME', timestamp: '2026-12-22T17:06:50+00:00' },
+  { status: 'cleared', message: 'no time' },
+] });
+assert.deepEqual(past.map((a) => [a.status, a.time]), [['mandatory', Date.UTC(2026, 11, 22, 17, 6, 50)], ['cleared', Date.UTC(2026, 11, 20, 13, 43, 20)]]);
+const alarmsView = render({ status: { summary: [] }, alarms: [] }, 'alarms', { live: true, since: 0, extra: { history: { data: past } } }).main;
+assert.match(alarmsView, /Alarm history/);
+assert.match(alarmsView, /lamp-orange[\s\S]*GENERATOR SHELTER TEMP EXTREME/);
+assert.match(alarmsView, /Back to 12\/20\/26/);
 
 // following the feed: joins near the newest chunk, then reads only new ones, then the next volume
 const read = [];

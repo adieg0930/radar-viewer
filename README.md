@@ -132,6 +132,7 @@ from the Iowa Environmental Mesonet and is not a substitute for official NWS ale
 **Options → CWA boundaries** turns the county warning area outlines on or off.
 **Options → Counties** and **CWA boundaries** each have a line color and thickness control.
 The CWA color marks the office whose area holds the radar on screen; the other offices are gray.
+**Options → Bottom-right menu** (on by default) shows or hides the stack of buttons in that corner.
 The boundaries are the NWS November 2020 set, so a recent change may be missing.
 
 In the SCAN window, **CWA Filter** keeps only storms inside the radar office's

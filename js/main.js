@@ -37,7 +37,7 @@ const store = {
 
 // county and CWA outline colors and widths (CSS pixels), adjustable under Options
 const LINE_DEFAULTS = { countyColor: '#8c806b', countyWidth: 1, cwaColor: '#ff9e26', cwaWidth: 1.5 };
-const DEFAULT_OPTS = { ...LINE_DEFAULTS, smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
+const DEFAULT_OPTS = { ...LINE_DEFAULTS, legend: true, smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
   env: true, fahrenheit: false, cwa: true, probsevere: false, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
 
 const state = {
@@ -930,6 +930,7 @@ function metarChip() {
 }
 
 function syncLegend() {
+  $('legend').hidden = !state.opts.legend;
   const chips = state.ltg.map((l) => {
     const layer = LIGHTNING.find((x) => x.id === l.id);
     const b = document.createElement('button');
@@ -1822,6 +1823,7 @@ function wireUi() {
         $('alertText').hidden = true;
         syncLegend(); draw(); queueProbSevere();
       }
+      else if (k === 'legend') syncLegend();
       else if (k in LINE_DEFAULTS) draw();
       else if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };

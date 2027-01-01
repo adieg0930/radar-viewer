@@ -19,8 +19,8 @@ export function temperatureHeights(profile) {
   return { m20: kft(-20), t0: kft(0), m25w: kft(-25, true), t0w: kft(0, true) };
 }
 
-// name, key, line style, where the label sits against its line
-const LINES = [['0C', 't0', 'iso0', 3], ['0C Tw', 't0w', 'iso0w', 10], ['-20C', 'm20', 'iso20', 3], ['-25C Tw', 'm25w', 'iso25w', -3]];
+// name, key, line style
+const LINES = [['0C', 't0', 'iso0'], ['0C Tw', 't0w', 'iso0w'], ['-20C', 'm20', 'iso20'], ['-25C Tw', 'm25w', 'iso25w']];
 
 /** A wind barb at (x, y): the staff points where the wind comes from, feathers clockwise of it. */
 export function barb(x, y, dir, kt) {
@@ -63,8 +63,11 @@ function graphs(levels, base, heights, units) {
       ${p.ticks.map((v) => `<text x="${x(v).toFixed(1)}" y="${BOTTOM + 12}" class="mid">${v}</text>`).join('')}
       <text x="${p.x + p.w / 2}" y="${BOTTOM + 24}" class="mid">${p.unit}</text>`;
   };
+  // heights that nearly coincide (0 and wet-bulb 0) have their labels moved apart
+  let under = -Infinity;
   const labels = LINES.filter(([, key]) => heights?.[key] != null && heights[key] >= base && heights[key] <= base + SPAN)
-    .map(([name, key, , dy]) => `<text x="308" y="${(y(heights[key]) + dy).toFixed(1)}">${name}</text>`).join('');
+    .map(([name, key]) => [name, y(heights[key]) + 3]).sort((a, b) => a[1] - b[1])
+    .map(([name, at]) => `<text x="308" y="${(under = Math.max(at, under + 10)).toFixed(1)}">${name}</text>`).join('');
   return `<svg viewBox="0 0 346 500" class="winds" role="img" aria-label="Wind direction, barbs and speed by height">
     ${across.map((h) => `<text x="31" y="${(y(h) + 3).toFixed(1)}" class="end">${h.toFixed(1)}</text>`).join('')}
     ${plots.map(plot).join('')}

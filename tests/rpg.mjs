@@ -220,4 +220,6 @@ assert.doesNotMatch(dataEntry, /NaN|undefined/);
 const noModel = render(radarSays, 'envdata', { live: false, extra: { vad: { error: 'down' }, melting: { data: null } }, model: { loading: false, profile: null } }).main;
 assert.match(noModel, /No HRRR analysis/);
 assert.doesNotMatch(noModel, /NaN|undefined/);
+const labelled = [...ed.matchAll(/<text x="308" y="([\d.]+)"/g)].map((m) => +m[1]).sort((a, b) => a - b);
+assert.ok(labelled.length === 4 && labelled.every((v, i) => !i || v - labelled[i - 1] >= 9.9));
 console.log('rpg: ok');

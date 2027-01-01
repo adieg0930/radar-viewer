@@ -23,6 +23,7 @@ button:disabled { opacity: 0.35; cursor: default; }
 .drawer { position: absolute; right: 0; top: 0; bottom: 0; width: 250px; overflow: auto; background: #25272bf2; border-left: 1px solid #555; padding: 8px 10px; z-index: 2; }
 .drawer[hidden] { display: none; }
 .drawer label { display: block; margin: 4px 0; }
+.drawer select { max-width: 100%; }
 .drawer input[type="number"] { width: 72px; }
 h3 { margin: 10px 0 4px; font-size: 13px; color: #9fd0ff; }
 dialog { background: #25272b; color: #ddd; border: 1px solid #777; width: min(560px, 95vw); }
@@ -55,6 +56,9 @@ dialog input[type="number"] { width: 80px; }
 #metarText { position: absolute; left: 4px; right: 4px; top: 32px; margin: 0 auto; width: max-content; max-width: calc(100% - 8px); z-index: 1; background: #000e; border: 1px solid #777; border-radius: 4px; padding: 4px 8px; font: 12px/1.4 ui-monospace, monospace; cursor: pointer; }
 #metarText[hidden] { display: none; }
 .drawer input[type="range"] { width: 100%; padding: 0; }
+.drawer .linestyle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px 22px; }
+.drawer .linestyle input[type="color"] { flex: none; width: 44px; height: 28px; padding: 1px; background: none; border: 1px solid #555; }
+.drawer .linestyle input[type="range"] { flex: 1; min-width: 0; }
 
 /* SCAN is a window over the map; js/scan/window.js moves and sizes it */
 #scan { position: fixed; z-index: 4; display: flex; flex-direction: column; overflow: hidden; background: #000; border: 2px solid #777; border-radius: 5px; box-shadow: 0 8px 28px #000c; }

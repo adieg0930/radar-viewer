@@ -35,7 +35,9 @@ const store = {
   set(k, v) { try { localStorage.setItem(`radar.${k}`, JSON.stringify(v)); } catch { /* storage unavailable */ } },
 };
 
-const DEFAULT_OPTS = { smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
+// county and CWA outline colors and widths (CSS pixels), adjustable under Options
+const LINE_DEFAULTS = { countyColor: '#8c806b', countyWidth: 1, cwaColor: '#ff9e26', cwaWidth: 1.5 };
+const DEFAULT_OPTS = { ...LINE_DEFAULTS, smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
   env: true, fahrenheit: false, cwa: true, probsevere: false, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
 
 const state = {
@@ -1113,6 +1115,9 @@ function render() {
   if (L.roads) L.roads.visible = o.roads && z >= 6.5;
   if (L.interstates) L.interstates.visible = o.roads && z >= 5;
   if (L.cwa) L.cwa.visible = o.cwa;
+  for (const [layer, color, width] of [[L.counties, o.countyColor, o.countyWidth], [L.cwa, o.cwaColor, o.cwaWidth]]) {
+    if (layer) Object.assign(layer, { color: rgba(color), width: width * dpr });
+  }
   map.clear();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
@@ -1634,6 +1639,9 @@ async function play() {
   tick();
 }
 
+/** '#rrggbb' from a color input, as the 0..1 components WebGL wants. */
+const rgba = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1);
+
 function applyOptions() {
   for (const el of document.querySelectorAll('[data-opt]')) {
     if (el.type === 'checkbox') el.checked = state.opts[el.dataset.opt]; else el.value = state.opts[el.dataset.opt];
@@ -1785,7 +1793,7 @@ function wireUi() {
   for (const el of document.querySelectorAll('[data-opt]')) {
     el.onchange = () => {
       const k = el.dataset.opt;
-      state.opts[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
+      state.opts[k] = el.type === 'checkbox' ? el.checked : el.type === 'color' ? el.value : Number(el.value);
       store.set('opts', state.opts);
       statusPanel.refresh();
       if (k === 'experimental') { syncExperimental(); syncLegend(); draw(); }
@@ -1794,9 +1802,18 @@ function wireUi() {
         $('alertText').hidden = true;
         syncLegend(); draw(); queueProbSevere();
       }
+      else if (k in LINE_DEFAULTS) draw();
       else if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };
+    // colors and thickness follow the picker or slider while it is being moved
+    if (el.dataset.opt in LINE_DEFAULTS) el.oninput = el.onchange;
   }
+  $('resetLines').onclick = () => {
+    Object.assign(state.opts, LINE_DEFAULTS);
+    store.set('opts', state.opts);
+    applyOptions();
+    draw();
+  };
   $('stormFromRadar').onclick = stormFromRadar;
   $('btnOpen').onclick = () => $('file').click();
   $('file').onchange = (e) => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; };

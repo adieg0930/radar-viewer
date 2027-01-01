@@ -119,6 +119,18 @@ in vec2 aPos; uniform vec2 uCenter, uSize, uNudge; uniform float uScale;
 void main(){ vec2 p = (aPos-uCenter)*uScale + uNudge; gl_Position = vec4(p.x*2.0/uSize.x, -p.y*2.0/uSize.y, 0, 1); }`;
 const LINE_FS = `#version 300 es
 precision mediump float; uniform vec4 uColor; out vec4 color; void main(){ color = uColor; }`;
+// WebGL lines are always one pixel wide, so a line with a chosen thickness is drawn as one
+// rectangle per segment, lengthened by half the width at each end to close the joins.
+const WIDE_VS = `#version 300 es
+in vec4 aSeg; uniform vec2 uCenter, uSize; uniform float uScale, uWidth;
+void main(){
+  vec2 a = (aSeg.xy-uCenter)*uScale, b = (aSeg.zw-uCenter)*uScale, d = b - a;
+  float len = length(d), h = len > 0.0 ? uWidth*0.5 : 0.0;
+  vec2 dir = len > 0.0 ? d/len : vec2(1.0, 0.0);
+  vec2 end = (gl_VertexID & 2) == 0 ? a - dir*h : b + dir*h;
+  vec2 p = end + vec2(-dir.y, dir.x) * ((gl_VertexID & 1) == 0 ? h : -h);
+  gl_Position = vec4(p.x*2.0/uSize.x, -p.y*2.0/uSize.y, 0, 1);
+}`;
 
 // line vertices are stored relative to this point to keep float32 precision
 const BASE_X = mercX(-97), BASE_Y = mercY(38);
@@ -130,6 +142,7 @@ export class GLMap {
     this.gl = gl;
     this.radar = this.program(QUAD_VS, RADAR_FS);
     this.line = this.program(LINE_VS, LINE_FS);
+    this.wide = this.program(WIDE_VS, LINE_FS);
     this.grid = this.program(QUAD_VS, GRID_FS);
     this.layers = {};
     this.textures = new Map(); // field -> textures
@@ -173,8 +186,16 @@ export class GLMap {
     gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    // the same buffer read a segment at a time, for drawing at a chosen width
+    const segments = gl.createVertexArray(), at = gl.getAttribLocation(this.wide.p, 'aSeg');
+    gl.bindVertexArray(segments);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 4, gl.FLOAT, false, 16, 0);
+    gl.vertexAttribDivisor(at, 1);
     gl.bindVertexArray(null);
-    this.layers[name] = { vao, count: n / 2, color, thick, visible: true };
+    // width (device pixels) stays 0 for layers drawn as plain lines
+    this.layers[name] = { vao, segments, count: n / 2, color, thick, width: 0, visible: true };
   }
 
   /** Free the textures of a field that will not be drawn again. */
@@ -323,15 +344,24 @@ export class GLMap {
       gl.uniform4fv(u.uRf, colors.rf.map((c) => c / 255));
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
-    const { p, u } = this.line;
-    gl.useProgram(p);
-    gl.uniform2f(u.uCenter, view.cx - BASE_X, view.cy - BASE_Y);
-    gl.uniform2f(u.uSize, rect.w, rect.h);
-    gl.uniform1f(u.uScale, view.scale);
+    for (const { p, u } of [this.line, this.wide]) {
+      gl.useProgram(p);
+      gl.uniform2f(u.uCenter, view.cx - BASE_X, view.cy - BASE_Y);
+      gl.uniform2f(u.uSize, rect.w, rect.h);
+      gl.uniform1f(u.uScale, view.scale);
+    }
     for (const layer of Object.values(this.layers)) {
       if (!layer.visible) continue;
-      gl.bindVertexArray(layer.vao);
+      const { p, u } = layer.width ? this.wide : this.line;
+      gl.useProgram(p);
       gl.uniform4fv(u.uColor, layer.color);
+      if (layer.width) {
+        gl.bindVertexArray(layer.segments);
+        gl.uniform1f(u.uWidth, layer.width);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, layer.count / 2);
+        continue;
+      }
+      gl.bindVertexArray(layer.vao);
       for (const [dx, dy] of layer.thick ? [[0, 0], [1, 0], [0, 1]] : [[0, 0]]) {
         gl.uniform2f(u.uNudge, dx, dy);
         gl.drawArrays(gl.LINES, 0, layer.count);

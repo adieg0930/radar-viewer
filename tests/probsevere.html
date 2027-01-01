@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>ProbSevere live check</title>
+<body style="background:#111;color:#eee;font:13px monospace"><pre id="out">loading…</pre><canvas id="c" width="800" height="500"></canvas>
+<script type="module">
+// Reads NOAA's newest file through the viewer's own code; ?time=2026-05-01T22:00Z checks another moment.
+import { ProbSevereFeed } from '../js/probsevere/feed.js';
+import { drawProbSevere } from '../js/probsevere/layer.js';
+const out = document.getElementById('out'), ctx = document.getElementById('c').getContext('2d');
+try {
+  const q = new URLSearchParams(location.search).get('time');
+  const found = await new ProbSevereFeed().at(q ? Date.parse(q) : Date.now());
+  if (!found) out.textContent = 'no file near this time';
+  else {
+    const s = [...found.storms].sort((a, b) => (b.severe ?? 0) - (a.severe ?? 0));
+    const top = s[0];
+    const missing = (k) => s.filter((x) => x[k] === null).length;
+    out.textContent = [`file ${new Date(found.time).toISOString()} · ${s.length} storms`,
+      `missing: severe ${missing('severe')} hail ${missing('hail')} wind ${missing('wind')} tor ${missing('tor')}`,
+      top ? `top: id ${top.id} severe ${top.severe} hail ${top.hail} wind ${top.wind} tor ${top.tor}\n${top.text.join('\n')}\n--\n${top.torText.join('\n')}` : ''].join('\n');
+    if (top) {
+      // a close-up of the strongest storm and its neighbors
+      const [x0, y0, x1, y1] = top.box, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, k = 200 / Math.max(x1 - x0, y1 - y0);
+      drawProbSevere(ctx, s, [-180, -90, 180, 90], (lon, lat) => [400 + (lon - cx) * k * 0.8, 250 - (lat - cy) * k]);
+    }
+  }
+} catch (e) { out.textContent = `error: ${e.message}`; }
+</script>

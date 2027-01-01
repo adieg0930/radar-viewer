@@ -26,6 +26,8 @@ import { drawStations } from './obs/plot.js';
 import { createScan } from './scan/ui.js';
 import { AlertFeed, GROUPS, covers, shapeIndex, productText, productPage } from './warn/feed.js';
 import { drawAlerts, colorOf } from './warn/layer.js';
+import { ProbSevereFeed, MAX_AGE as PS_MAX_AGE } from './probsevere/feed.js';
+import { drawProbSevere, probColor } from './probsevere/layer.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -34,7 +36,7 @@ const store = {
 };
 
 const DEFAULT_OPTS = { smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
-  env: true, fahrenheit: false, cwa: true, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
+  env: true, fahrenheit: false, cwa: true, probsevere: false, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
 
 const state = {
   site: store.get('site', 'KPAH'),
@@ -473,6 +475,7 @@ async function show() {
   queueScan();
   queueStorms();
   queueAlerts();
+  queueProbSevere();
   await updateLightning();
 }
 
@@ -568,6 +571,47 @@ async function updateAlerts() {
   draw();
 }
 
+// ---------------------------------------------------------------- ProbSevere
+const psFeed = new ProbSevereFeed();
+let psData = { time: null, storms: [], note: 'loading…' };
+let psToken = 0, psTimer;
+
+function queueProbSevere(delay = 0) {
+  clearTimeout(psTimer);
+  if (state.opts.probsevere) psTimer = setTimeout(updateProbSevere, delay);
+}
+async function updateProbSevere() {
+  const token = ++psToken;
+  let next;
+  try {
+    const found = await psFeed.at(alertMoment().time);
+    next = found ? { ...found, note: '' } : { time: null, storms: [], note: 'no file near this time' };
+  } catch {
+    next = { time: null, storms: [], note: 'unavailable' };
+    queueProbSevere(20000);
+  }
+  if (token !== psToken) return;
+  psData = next;
+  syncLegend();
+  draw();
+}
+/** The storms to draw: none while the file on hand belongs to another time. */
+const psStorms = () => (state.opts.probsevere && psData.time !== null && Math.abs(alertMoment().time - psData.time) <= PS_MAX_AGE ? psData.storms : []);
+
+function psChip() {
+  const b = document.createElement('button');
+  b.id = 'psChip';
+  const hhmm = psData.time === null ? '' : `${new Date(psData.time).toISOString().slice(11, 16)}Z`;
+  b.textContent = `◎ ProbSevere ${psData.note || `${hhmm} · ${psData.storms.length ? `${psData.storms.length} storms` : 'no storms'}`}`;
+  b.title = 'Tap to turn ProbSevere off';
+  b.onclick = () => {
+    const box = document.querySelector('[data-opt="probsevere"]');
+    box.checked = false;
+    box.onchange();
+  };
+  return b;
+}
+
 const hiddenGroups = () => new Set(state.alerts.off);
 const shownAlerts = () => (state.alerts.on ? alertData.alerts.filter((a) => !state.alerts.off.includes(a.group)) : []);
 
@@ -632,9 +676,24 @@ const clock = (t) => (Number.isFinite(t) ? `${new Date(t).toISOString().slice(5,
 function showAlerts(lon, lat) {
   const box = $('alertText');
   const hits = shownAlerts().filter((a) => covers(a, lon, lat)).reverse();
-  box.hidden = !hits.length;
-  if (!hits.length) return;
+  const cells = psStorms().filter((c) => covers(c, lon, lat)).sort((a, b) => (b.severe ?? 0) - (a.severe ?? 0));
+  box.hidden = !hits.length && !cells.length;
+  if (box.hidden) return;
   const el = (tag, textContent, props = {}) => Object.assign(document.createElement(tag), { textContent, ...props });
+  const pct = (v) => (v === null ? 'N/A' : `${v}%`);
+  const storms = cells.flatMap((c) => {
+    const head = el('h4', `ProbSevere ${pct(c.severe)}${c.id === null ? '' : ` · storm ${c.id}`}`, { className: 'ps' });
+    head.style.borderLeftColor = probColor(c.severe);
+    const nodes = [head, el('div', `Hail ${pct(c.hail)} · Wind ${pct(c.wind)} · Tornado ${pct(c.tor)}`), el('div', `Next 60 min, as of ${clock(psData.time)}`)];
+    // the first line of each block repeats the probabilities above
+    if (c.text.length > 1) nodes.push(el('pre', c.text.slice(1).join('\n')));
+    if (c.torText.length > 1) {
+      const more = el('button', 'Tornado predictors');
+      more.onclick = () => more.replaceWith(el('pre', c.torText.slice(1).join('\n')));
+      nodes.push(more);
+    }
+    return nodes;
+  });
   const items = hits.flatMap((a) => {
     const nodes = [el('h4', `${a.label} · ${a.wfo}`), el('div', `Until ${clock(a.expire)}`)];
     nodes[0].style.color = colorOf(a);
@@ -655,7 +714,7 @@ function showAlerts(lon, lat) {
     }
     return nodes;
   });
-  box.replaceChildren(el('button', '✕', { className: 'close', title: 'Close', onclick: () => { box.hidden = true; } }), ...items);
+  box.replaceChildren(el('button', '✕', { className: 'close', title: 'Close', onclick: () => { box.hidden = true; } }), ...storms, ...items);
   box.scrollTop = 0;
 }
 
@@ -867,7 +926,7 @@ function syncLegend() {
     };
     return b;
   });
-  $('legend').replaceChildren(...chips, ...stormChips(), ...(state.metar ? [metarChip()] : []), ...(state.alerts.on ? [alertChip()] : []));
+  $('legend').replaceChildren(...chips, ...stormChips(), ...(state.metar ? [metarChip()] : []), ...(state.alerts.on ? [alertChip()] : []), ...(state.opts.probsevere ? [psChip()] : []));
 }
 
 function buildLightningMenu() {
@@ -1068,6 +1127,7 @@ function render() {
       if (l.visible) drawLightning(ctx, rect, ltgData[l.id], (lon, lat) => project(rect, lon, lat), state.view.zoom);
     }
     if (state.alerts.on) drawAlerts(ctx, alertData.alerts, hiddenGroups(), viewBounds(rect), (lon, lat) => project(rect, lon, lat));
+    drawProbSevere(ctx, psStorms(), viewBounds(rect), (lon, lat) => project(rect, lon, lat));
     drawCities(rect);
     drawMetars(rect, i);
     if (o.rings) drawRings(rect, panel);
@@ -1729,6 +1789,11 @@ function wireUi() {
       store.set('opts', state.opts);
       statusPanel.refresh();
       if (k === 'experimental') { syncExperimental(); syncLegend(); draw(); }
+      else if (k === 'probsevere') {
+        psData = { time: null, storms: [], note: 'loading…' };
+        $('alertText').hidden = true;
+        syncLegend(); draw(); queueProbSevere();
+      }
       else if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };
   }
@@ -1962,8 +2027,10 @@ async function init() {
   setInterval(() => { if (state.live && !state.playing && !document.hidden) queueStorms(); }, 30000);
   setInterval(preloadModel, 3000); // costs nothing once the squares are in memory
   setInterval(() => { if (state.live && !state.playing && !document.hidden) queueAlerts(); }, 30000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); queueStorms(); queueAlerts(); statusPanel.refresh(); } });
+  setInterval(() => { if (state.live && !state.playing && !document.hidden) queueProbSevere(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { queueMetar(); queueScan(); queueStorms(); queueAlerts(); queueProbSevere(); statusPanel.refresh(); } });
   queueAlerts();
+  queueProbSevere();
   queueMetar();
 }
 

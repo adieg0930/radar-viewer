@@ -84,6 +84,8 @@
   <label><input type="checkbox" data-opt="sites"> Radar sites</label>
   <label><input type="checkbox" data-opt="rings"> Range rings (nm)</label>
   <label><input type="checkbox" data-opt="cwa"> CWA boundaries</label>
+  <label><input type="checkbox" data-opt="probsevere"> ProbSevere contours</label>
+  <p class="hint">Inner line: chance of any severe weather in the next hour. Outer line: tornado chance, when 3% or more. Blue is low, white about 50%, magenta high. Tap inside a storm for its numbers. CONUS only.</p>
   <label>SCAN CWA Filter uses <select id="homeCwa"><option value="">Radar’s office</option></select></label>
   <h3>METAR</h3>
   <label>Plot size <input type="range" data-opt="metarSize" min="60" max="300" step="10"></label>
@@ -198,6 +200,8 @@
       'js/vendor/jsfive.js',
       'js/warn/feed.js',
       'js/warn/layer.js',
+      'js/probsevere/feed.js',
+      'js/probsevere/layer.js',
       'js/worker.js',
     ];
     const sheet = document.querySelector('link[rel="stylesheet"]');

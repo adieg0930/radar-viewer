@@ -8,7 +8,7 @@ const stamp = (ms) => {
   return `${t.slice(5, 7)}/${t.slice(8, 10)}/${t.slice(0, 4)} - ${t.slice(11, 19)} UT`;
 };
 const NA = { text: 'N/A' };
-const units = (value, unit) => (!unit ? value : unit === '%' || unit === '°C' ? `${value}${unit}` : `${value} ${unit}`);
+const units = (value, unit) => (!unit ? value : unit === '%' ? `${value}%` : `${value} ${unit}`);
 const BUTTONS = ['DAQ off', 'DAQ PED off', 'channel 2 DAQ off', 'channel 2 DAQ PED off'];
 const PRFS = ['Surveillance', 'Doppler', 'Staggered PRT'];
 
@@ -26,7 +26,11 @@ export function shown(item, v, fahrenheit = false) {
         ? { text: `${(fahrenheit ? v * 1.8 + 32 : v).toFixed(1)} ${fahrenheit ? '°F' : '°C'}` } : NA;
     case 'real': return Number.isFinite(v) && Math.abs(v) < 1e7 ? { text: units(v.toFixed(item.digits), item.unit) } : NA;
     case 'uint':
-    case 'word': return Number.isFinite(v) ? { text: units(String(v), item.unit) } : NA;
+    case 'word':
+      if (!Number.isFinite(v)) return NA;
+      // whole-degree temperatures follow the same °F / °C choice as the rest
+      if (item.unit === '°C' && fahrenheit) return { text: `${(v * 1.8 + 32).toFixed(1)} °F` };
+      return { text: units(String(v), item.unit) };
     case 'text': return v ? { text: v } : NA;
     case 'buttons': {
       const off = BUTTONS.filter((_, i) => v & (1 << i));

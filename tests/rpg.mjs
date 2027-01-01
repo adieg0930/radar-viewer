@@ -284,6 +284,8 @@ assert.deepEqual(regions(segment), [
   assert.equal(of(469).text, 'N/A');
   assert.equal(perfValue(item(261), 20, true).text, '68.0 °F');
   assert.equal(perfValue(item(261), NaN).text, 'N/A');
+  assert.equal(perfValue(item(45), 35, true).text, '95.0 °F');
+  assert.equal(perfValue(item(45), 35).text, '35 °C');
   assert.equal(perfValue(item(2), 9).text, 'Code 9');
   assert.equal(new Set(ITEMS.map((i) => i.hw)).size, ITEMS.length); // no halfword listed twice
   assert.ok(ITEMS.every((i) => i.hw >= 2 && i.hw <= 480));

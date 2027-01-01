@@ -28,6 +28,8 @@ import { AlertFeed, GROUPS, covers, shapeIndex, productText, productPage } from 
 import { drawAlerts, colorOf } from './warn/layer.js';
 import { ProbSevereFeed, MAX_AGE as PS_MAX_AGE } from './probsevere/feed.js';
 import { drawProbSevere, probColor } from './probsevere/layer.js';
+import { MeltingFeed } from './melting/feed.js';
+import { drawMelting } from './melting/layer.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -35,9 +37,9 @@ const store = {
   set(k, v) { try { localStorage.setItem(`radar.${k}`, JSON.stringify(v)); } catch { /* storage unavailable */ } },
 };
 
-// county and CWA outline colors and widths (CSS pixels), adjustable under Options
-const LINE_DEFAULTS = { countyColor: '#8c806b', countyWidth: 1, cwaColor: '#ff9e26', cwaWidth: 1.5 };
-const DEFAULT_OPTS = { ...LINE_DEFAULTS, legend: true, smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
+// county, CWA and melting layer line colors and widths (CSS pixels), adjustable under Options
+const LINE_DEFAULTS = { countyColor: '#8c806b', countyWidth: 1, cwaColor: '#ff9e26', cwaWidth: 1.5, meltingColor: '#3cf03c', meltingWidth: 2 };
+const DEFAULT_OPTS = { ...LINE_DEFAULTS, legend: true, radarInfo: true, melting: false, smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
   env: true, fahrenheit: false, cwa: true, probsevere: false, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
 
 const state = {
@@ -931,6 +933,7 @@ function metarChip() {
 
 function syncLegend() {
   $('legend').hidden = !state.opts.legend;
+  $('legend').classList.toggle('raised', !!state.opts.melting); // clear of the melting layer label
   const chips = state.ltg.map((l) => {
     const layer = LIGHTNING.find((x) => x.id === l.id);
     const b = document.createElement('button');
@@ -1157,11 +1160,14 @@ function render() {
     drawCities(rect);
     drawMetars(rect, i);
     if (o.rings) drawRings(rect, panel);
+    const melting = o.melting ? drawMeltingLayer(rect, panel) : null;
     if (o.sites) drawSites(rect);
     scan.draw(ctx, rect, (lon, lat) => project(rect, lon, lat));
     drawStorms(rect);
     drawCouplet(rect, i);
     drawLegend(rect, panel, colors);
+    if (o.radarInfo) drawInfo(rect, panel, colors);
+    if (melting) meltingLabel(rect, melting);
     drawCursor(rect, panel, colors, i);
     ctx.restore();
     if (state.nPanels > 1) {
@@ -1171,6 +1177,66 @@ function render() {
   });
   syncCouplet();
   syncMetarText();
+}
+
+const meltingFeed = new MeltingFeed({ onChange: () => draw() });
+
+/** Draws the rings for this panel's tilt; returns the line saying whose they are. */
+function drawMeltingLayer(rect, panel) {
+  const f = panel.field;
+  if (!f || f.grid) return;
+  const site = f.site || state.site;
+  const { data, note } = meltingFeed.want(site, f.elev, f.time);
+  if (data) drawMelting(ctx, data, (lon, lat) => project(rect, lon, lat), state.opts.meltingColor, state.opts.meltingWidth);
+  return data
+    ? `${site} ${data.elev.toFixed(1)}° Melting Layer  ${new Date(data.time).toISOString().slice(11, 16)}Z`
+    : `Melting layer: ${note}`;
+}
+
+/** Above the product label, in the rings' color. */
+function meltingLabel(rect, label) {
+  ctx.font = 'bold 12px ui-monospace, monospace';
+  const x = rect.x + rect.w - 6, y = rect.y + rect.h - 38, w = ctx.measureText(label).width + 12;
+  ctx.fillStyle = '#000b'; ctx.fillRect(x + 6 - w, y - 12, w, 16);
+  text(label, x, y, state.opts.meltingColor, 'right');
+}
+
+const extremes = new WeakMap(); // field -> [lowest, highest] stored value
+function fieldRange(f) {
+  let r = extremes.get(f);
+  if (!r) {
+    r = [Infinity, -Infinity];
+    for (const v of f.data) {
+      if (v === RF || !isValid(v)) continue;
+      if (v < r[0]) r[0] = v;
+      if (v > r[1]) r[1] = v;
+    }
+    extremes.set(f, r);
+  }
+  return r;
+}
+
+/** Top left: volume coverage pattern, gate and azimuth spacing, and the largest value in the scan. */
+function drawInfo(rect, panel, colors) {
+  const f = panel.field;
+  if (!f || f.grid || !colors) return;
+  const lines = [];
+  if (f.vcp) lines.push(`VCP ${f.vcp}`);
+  if (f.gateSize && f.azWidth) lines.push(`${+(f.gateSize / 1000).toFixed(2)} km, ${+f.azWidth.toFixed(1)}dAz`);
+  if (!['HC', 'TDS'].includes(colors.kind)) {
+    const [lo, hi] = fieldRange(f);
+    if (hi >= lo) {
+      const show = (v) => {
+        const digits = ['RHO', 'ZDR', 'KDP', 'NROT', 'PRECIP'].includes(colors.kind) ? 2 : 0;
+        return `${(v * colors.factor + colors.offset).toFixed(digits)} ${unitLabel(colors)}`.trim();
+      };
+      // signed products matter at both ends: strongest inbound as well as outbound
+      const both = ['VEL', 'SRV', 'ROT', 'NROT', 'DIV'].includes(colors.kind) && lo < 0;
+      lines.push(`MX: ${show(hi)}${both ? `, ${show(lo)}` : ''}`);
+    }
+  }
+  ctx.font = 'bold 12px ui-monospace, monospace';
+  lines.forEach((line, i) => text(line, rect.x + 6, rect.y + 46 + i * 15, '#fff'));
 }
 
 function text(str, x, y, color = '#fff', align = 'left') {
@@ -1824,6 +1890,8 @@ function wireUi() {
         syncLegend(); draw(); queueProbSevere();
       }
       else if (k === 'legend') syncLegend();
+      else if (k === 'melting') { syncLegend(); draw(); }
+      else if (k === 'radarInfo') draw();
       else if (k in LINE_DEFAULTS) draw();
       else if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };

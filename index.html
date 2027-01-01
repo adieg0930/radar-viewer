@@ -78,6 +78,7 @@
 <aside id="options" class="drawer" hidden>
   <h3>Display</h3>
   <label><input type="checkbox" data-opt="legend"> Bottom-right menu</label>
+  <label><input type="checkbox" data-opt="radarInfo"> Radar info (top left)</label>
   <label><input type="checkbox" data-opt="smooth"> Smooth radar</label>
   <label><input type="checkbox" data-opt="counties"> Counties</label>
   <div class="linestyle"><input type="color" data-opt="countyColor" aria-label="County line color"> <input type="range" data-opt="countyWidth" min="0.5" max="6" step="0.5" aria-label="County line thickness"></div>
@@ -89,6 +90,9 @@
   <div class="linestyle"><input type="color" data-opt="cwaColor" aria-label="CWA line color"> <input type="range" data-opt="cwaWidth" min="0.5" max="6" step="0.5" aria-label="CWA line thickness"></div>
   <p class="hint">Under Counties and CWA: line color and thickness. The CWA color marks the office whose area holds the radar you are on; other offices are gray. County lines show once you are zoomed in to about a few states.</p>
   <button id="resetLines">Reset line colors and thickness</button>
+  <label><input type="checkbox" data-opt="melting"> Melting layer</label>
+  <div class="linestyle"><input type="color" data-opt="meltingColor" aria-label="Melting layer line color"> <input type="range" data-opt="meltingWidth" min="0.5" max="6" step="0.5" aria-label="Melting layer line thickness"></div>
+  <p class="hint">Where the beam on screen meets the melting layer. Dotted inner ring: beam top enters it. Solid rings: beam center enters and leaves. Dotted outer ring: beam bottom leaves. Tilts up to 3.4°.</p>
   <label><input type="checkbox" data-opt="probsevere"> ProbSevere contours</label>
   <p class="hint">Inner line: chance of any severe weather in the next hour. Outer line: tornado chance, when 3% or more. Blue is low, white about 50%, magenta high. Tap inside a storm for its numbers. CONUS only.</p>
   <label>SCAN CWA Filter uses <select id="homeCwa"><option value="">Radar’s office</option></select></label>
@@ -207,6 +211,8 @@
       'js/warn/layer.js',
       'js/probsevere/feed.js',
       'js/probsevere/layer.js',
+      'js/melting/feed.js',
+      'js/melting/layer.js',
       'js/worker.js',
     ];
     const sheet = document.querySelector('link[rel="stylesheet"]');

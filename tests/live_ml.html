@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Melting layer check</title>
+<pre id="out">reading…</pre>
+<script type="module">
+  // Reads the newest melting layer products for a radar (?site=KPAH) and lists their rings.
+  const fresh = `?t=${Date.now()}`;
+  const { parseMelting } = await import(`../js/melting/feed.js${fresh}`);
+  const { latest, listL3, fetchObject } = await import('../js/data/s3.js');
+  const { inverse } = await import('../js/render/geo.js');
+  const site = (new URLSearchParams(location.search).get('site') || 'KPAH').toUpperCase();
+  const lines = [];
+  const show = (s) => { lines.push(s); document.getElementById('out').textContent = lines.join('\n'); };
+  for (const code of ['N0M', 'NAM', 'N1M', 'NBM', 'N2M', 'N3M']) {
+    try {
+      const [key] = await latest((t) => listL3(site, code, t), Date.now(), 1);
+      if (!key) { show(`${code}: no file`); continue; }
+      const m = parseMelting(await fetchObject('l3', key));
+      const rings = m.rings.map((r) => {
+        const d = r.points.map(([x, y]) => inverse(m.lat, m.lon, y, x).s / 1000);
+        return `${r.level}:${Math.round(Math.min(...d))}-${Math.round(Math.max(...d))}km`;
+      });
+      show(`${code} ${key.slice(-19)} tilt ${m.elev}: ${rings.join(' ') || 'no rings'}`);
+    } catch (e) { show(`${code} failed: ${e.message}`); }
+  }
+  show('done');
+</script>

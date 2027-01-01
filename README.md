@@ -133,6 +133,9 @@ from the Iowa Environmental Mesonet and is not a substitute for official NWS ale
 **Options → Counties** and **CWA boundaries** each have a line color and thickness control.
 The CWA color marks the office whose area holds the radar on screen; the other offices are gray.
 **Options → Bottom-right menu** (on by default) shows or hides the stack of buttons in that corner.
+**Options → Radar info** (on by default) puts the VCP, gate and azimuth spacing and the scan's largest value top left.
+**Options → Melting layer** draws the four rings of the radar's Level III ML product for the tilt on screen,
+dotted for the beam edges and solid for the beam center, in a color and thickness you choose.
 The boundaries are the NWS November 2020 set, so a recent change may be missing.
 
 In the SCAN window, **CWA Filter** keeps only storms inside the radar office's

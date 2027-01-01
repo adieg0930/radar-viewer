@@ -39,6 +39,7 @@ dialog input[type="number"] { width: 80px; }
 #legend { position: absolute; right: 4px; bottom: 44px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; z-index: 1; }
 #legend button { font: bold 12px ui-monospace, monospace; background: #000d; border-color: #777; color: #ffe14d; padding: 3px 8px; }
 #legend[hidden] { display: none; }
+#legend.raised { bottom: 60px; }
 #legend button.off { color: #777; text-decoration: line-through; }
 .hint { color: #aaa; font-size: 12px; }
 #overlay { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }

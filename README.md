@@ -139,6 +139,14 @@ With the source on **Level 3**, the product menu ends with **VWP**, the radar's 
 barbs by height for the last 1, 3 or 6 hours, colored by RMS as on the RPG product. Tap a barb for its time,
 height, direction and speed. The window follows the radar and time on screen.
 
+The window's second tab draws a hodograph for one of those times, with bulk
+shear and mean wind for 0–500 m, 0–1, 0–3 and 0–6 km, storm-relative helicity,
+Bunkers right and left movers, 0–1 km storm-relative inflow, critical angle and
+the strongest wind below 3 km. It uses the radar's full wind table, plus the
+nearest METAR wind (within 50 km) for the surface, which the radar cannot see.
+A layer the data does not reach, or with a gap over 1.5 km, shows no number and
+says why. Storm motion can also be the one set for SRV.
+
 **Options → Cities** labels towns, more of them the further you zoom in. The larger ones come with the app
 (GeoNames); from zoom 7 every incorporated town and census designated place in view is added from the
 Census Bureau's TIGERweb service, with its 2020 population. Communities the Census does not list are not shown.

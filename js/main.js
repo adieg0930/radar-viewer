@@ -524,7 +524,8 @@ const metarNow = () => (state.view.zoom < METAR_MIN_ZOOM ? [] : latestAt(metarFe
 // ---------------------------------------------------------------- wind profile window
 const vwp = new VwpWindow({
   root: $('vwp'), feed: new VwpFeed(),
-  context: () => ({ site: state.site, live: state.live, time: state.live ? Date.now() : lightningTime() }),
+  context: () => ({ site: state.site, live: state.live, time: state.live ? Date.now() : lightningTime(),
+    info: sites.find((s) => s.id === state.site), srv: { dir: state.opts.stormDir, kt: state.opts.stormSpeed } }),
 });
 
 // ---------------------------------------------------------------- warnings and CWAs

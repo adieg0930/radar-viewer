@@ -76,9 +76,17 @@
     <select id="vwpHours" title="Hours shown" aria-label="Hours shown"><option value="1">1 h</option><option value="3">3 h</option><option value="6">6 h</option></select>
     <select id="vwpTop" title="Top of the profile" aria-label="Top height"><option value="10">to 10 kft</option><option value="20">to 20 kft</option><option value="30">to 30 kft</option><option value="50">to 50 kft</option></select>
     <button id="vwpClose" title="Close">✕</button></header>
+  <div class="tabs"><button id="vwpTabBarbs">Time–height</button><button id="vwpTabHodo">Hodograph &amp; numbers</button></div>
   <div id="vwpRead" role="status"></div>
   <div id="vwpBody"><div id="vwpAxis"></div><div id="vwpPlot"></div></div>
-  <footer><span>RMS kt</span><b class="rms1">0–4</b><b class="rms2">4–8</b><b class="rms3">8–12</b><b class="rms4">12–16</b><b class="rms5">16+</b><span id="vwpGrip" title="Drag to resize"></span></footer>
+  <div id="vwpHodo" hidden>
+    <div class="row"><button id="vwpPrev" title="Earlier" aria-label="Earlier">◀</button><span id="vwpStamp"></span><button id="vwpNext" title="Later" aria-label="Later">▶</button>
+      <select id="vwpMotion" aria-label="Storm motion" title="Storm motion for SRH"><option value="right">Right mover</option><option value="left">Left mover</option><option value="srv">SRV setting</option></select>
+      <label><input type="checkbox" id="vwpSfc"> METAR sfc</label></div>
+    <div id="vwpChart"></div>
+    <div id="vwpStats"></div>
+  </div>
+  <footer><span id="vwpLegend"><span>RMS kt</span><b class="rms1">0–4</b><b class="rms2">4–8</b><b class="rms3">8–12</b><b class="rms4">12–16</b><b class="rms5">16+</b></span><span id="vwpGrip" title="Drag to resize"></span></footer>
 </section>
 <aside id="rpg" hidden>
   <header><h3><span>RPG Control/Status </span><small>read only</small></h3><button id="rpgClose" title="Close">✕</button></header>
@@ -226,7 +234,7 @@
       'js/melting/layer.js',
       'js/towns/census.js',
       'js/vwp/feed.js',
-      'js/vwp/window.js',
+      'js/vwp/window.js', 'js/vwp/wind.js', 'js/vwp/surface.js', 'js/vwp/hodo.js',
       'js/worker.js',
     ];
     const sheet = document.querySelector('link[rel="stylesheet"]');

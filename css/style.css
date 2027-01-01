@@ -351,3 +351,29 @@ dialog input[type="number"] { width: 80px; }
 #vwp .rms5, #vwp .rms5 g { color: #d77bff; }
 #vwp > footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 2px 6px; font: 11px/1.6 system-ui, sans-serif; border-top: 1px solid #333; }
 #vwpGrip { flex: none; width: 24px; height: 22px; margin-left: auto; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 46%, #999 46% 54%, transparent 54% 66%, #999 66% 74%, transparent 74%); }
+#vwp .tabs { flex: none; display: flex; gap: 4px; padding: 0 4px 3px; }
+#vwp .tabs button { flex: 1; font-size: 12px; }
+#vwp .tabs button[aria-pressed="true"] { background: #1d6fa5; color: #fff; }
+#vwpLegend { display: flex; align-items: center; gap: 8px; }
+#vwpLegend[hidden], #vwpBody[hidden], #vwpRead[hidden], #vwpTop[hidden], #vwpHodo[hidden] { display: none; }
+#vwpHodo { flex: 1; min-height: 0; overflow-y: auto; padding: 2px; }
+#vwpHodo .row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px; padding: 2px; font-size: 12px; }
+#vwpStamp { min-width: 4em; text-align: center; font: bold 13px ui-monospace, monospace; }
+#vwpChart svg { margin: 2px auto; }
+#vwp circle.grid { fill: none; }
+#vwp .faint { fill: #6b7280; font-size: 10px; }
+#vwp .swept { fill: #ffffff1c; stroke: none; }
+#vwp .trace { fill: none; stroke-width: 2.6; stroke-linecap: round; }
+#vwp .trace.hole { stroke-dasharray: 2 6; stroke-width: 1.4; }
+#vwp .tick { fill: #000; stroke: #aaa; stroke-width: 1; }
+#vwp .tickn { font-size: 9px; fill: #fff; }
+#vwp g.storm { color: #9aa3b2; }
+#vwp g.storm path { stroke: currentColor; stroke-width: 2; fill: none; }
+#vwp g.storm text { fill: currentColor; font-weight: bold; }
+#vwp g.storm.on { color: #fff; }
+#vwpStats table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+#vwpStats th, #vwpStats td { padding: 2px 5px; border-bottom: 1px solid #2a2f3a; text-align: right; font-variant-numeric: tabular-nums; }
+#vwpStats th:first-child { text-align: left; font-weight: normal; color: #9aa3b2; }
+#vwpStats thead th { color: #9aa3b2; font-weight: normal; vertical-align: bottom; }
+#vwpStats table.more td { text-align: left; }
+#vwpStats p { margin: 5px 6px; font-size: 11px; color: #9aa3b2; }

@@ -8,12 +8,23 @@
   const fresh = `?t=${Date.now()}`;
   const { VwpFeed } = await import(`../js/vwp/feed.js${fresh}`);
   const { describeBarb } = await import(`../js/vwp/window.js${fresh}`);
+  const { buildProfile, analyze, toWind } = await import(`../js/vwp/wind.js${fresh}`);
+  const { SurfaceWind } = await import(`../js/vwp/surface.js${fresh}`);
   const site = (new URLSearchParams(location.search).get('site') || 'KPAH').toUpperCase();
   const out = document.getElementById('out');
   try {
-    const { columns, alt } = await new VwpFeed().load(site, Date.now(), 3);
+    const feed = new VwpFeed();
+    const { columns, alt } = await feed.load(site, Date.now(), 3);
     const last = columns.at(-1);
+    const info = { id: site, lat: Number(new URLSearchParams(location.search).get('lat') ?? 37.068), lon: Number(new URLSearchParams(location.search).get('lon') ?? -88.772) };
+    const table = await feed.volume(site, last.time);
+    const sfc = await new SurfaceWind().get(info, last.time);
+    const profile = buildProfile(table?.table ?? last.levels, alt, sfc);
+    const a = analyze(profile, 'right');
+    const numbers = `\ntable levels: ${table?.table.length ?? 'not found'} · surface: ${sfc ? `${sfc.id} ${sfc.dir}/${sfc.kt} ${Math.round(sfc.km)} km` : 'none'}\n`
+      + a.layers.map((l) => (l.why ? `${l.name}: ${l.why}` : `${l.name}: shear ${Math.round(l.shear.kt)} srh ${l.srh === null ? '-' : Math.round(l.srh)}`)).join('\n')
+      + `\nright mover: ${a.motions.right ? JSON.stringify(toWind(a.motions.right)) : a.motions.why}\n`;
     out.textContent = `${site}: ${columns.length} times ${columns.length ? `${new Date(columns[0].time).toISOString()} to ${new Date(last.time).toISOString()}` : ''}\n`
-      + `barbs: ${columns.reduce((n, c) => n + c.levels.length, 0)}\n${last ? last.levels.slice(0, 5).map((l) => describeBarb(last.time, l, alt)).join('\n') : ''}\ndone`;
+      + `barbs: ${columns.reduce((n, c) => n + c.levels.length, 0)}\n${last ? last.levels.slice(0, 5).map((l) => describeBarb(last.time, l, alt)).join('\n') : ''}${numbers}done`;
   } catch (e) { out.textContent = `failed: ${e.message}\ndone`; }
 </script>

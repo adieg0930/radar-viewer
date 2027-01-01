@@ -1,7 +1,11 @@
 // The VAD wind profile window: barbs by time (newest on the right) and height.
-// Tap a barb for its numbers.
+// Tap a barb for its numbers. The second tab is the hodograph and wind numbers
+// for one of those times.
 import { floating } from '../scan/window.js';
 import { barb } from '../rpg/envdata.js';
+import { buildProfile, analyze, LOW_ENOUGH } from './wind.js';
+import { SurfaceWind } from './surface.js';
+import { hodoSvg, statsHtml } from './hodo.js';
 
 export const RMS = ['0–4', '4–8', '8–12', '12–16', '16+'];
 const COL = 34, AXIS = 30, EDGE = 30;
@@ -47,21 +51,53 @@ export function profileSvg(data, topKft, room, picked) {
 }
 
 export class VwpWindow {
-  constructor({ root, feed, context }) {
-    Object.assign(this, { root, feed, context, data: null, picked: null, note: '', asked: '', busy: false, drawn: null });
+  constructor({ root, feed, context, surface = new SurfaceWind() }) {
+    Object.assign(this, { root, feed, context, surface, data: null, picked: null, note: '', asked: '', busy: false, drawn: null,
+      tab: 'barbs', at: null, one: null, wanted: '' });
     const $ = (id) => root.querySelector(`#${id}`);
-    this.el = { title: $('vwpTitle'), hours: $('vwpHours'), top: $('vwpTop'), read: $('vwpRead'), body: $('vwpBody'), axis: $('vwpAxis'), plot: $('vwpPlot') };
+    this.el = { title: $('vwpTitle'), hours: $('vwpHours'), top: $('vwpTop'), read: $('vwpRead'), body: $('vwpBody'), axis: $('vwpAxis'), plot: $('vwpPlot'),
+      tabs: [$('vwpTabBarbs'), $('vwpTabHodo')], hodo: $('vwpHodo'), stamp: $('vwpStamp'), prev: $('vwpPrev'), next: $('vwpNext'),
+      motion: $('vwpMotion'), sfc: $('vwpSfc'), chart: $('vwpChart'), stats: $('vwpStats'), legend: $('vwpLegend') };
     this.window = floating(root, root.querySelector('header'), $('vwpGrip'), 'vwpBox', 0.55);
     let saved = {};
     try { saved = JSON.parse(localStorage.getItem('vwpView')) ?? {}; } catch { /* nothing saved */ }
     this.el.hours.value = saved.hours ?? '1';
     this.el.top.value = saved.top ?? '20';
-    const keep = () => { try { localStorage.setItem('vwpView', JSON.stringify({ hours: this.el.hours.value, top: this.el.top.value })); } catch { /* not allowed */ } };
+    this.tab = saved.tab === 'hodo' ? 'hodo' : 'barbs';
+    this.el.motion.value = saved.motion ?? 'right';
+    this.el.sfc.checked = saved.sfc ?? true;
+    const keep = () => {
+      try {
+        localStorage.setItem('vwpView', JSON.stringify({ hours: this.el.hours.value, top: this.el.top.value,
+          tab: this.tab, motion: this.el.motion.value, sfc: this.el.sfc.checked }));
+      } catch { /* not allowed */ }
+    };
     this.el.hours.onchange = () => { keep(); this.follow(); };
     this.el.top.onchange = () => { keep(); this.paint(); };
     $('vwpClose').onclick = () => { root.hidden = true; };
+    this.el.tabs.forEach((button, i) => {
+      button.onclick = () => {
+        this.tab = i ? 'hodo' : 'barbs';
+        if (i && this.picked) this.at = this.picked.time; // the time tapped
+        keep();
+        this.paint();
+      };
+    });
+    const step = (by) => {
+      const times = this.data?.columns.map((c) => c.time) ?? [];
+      const now = times.indexOf(this.one?.time);
+      const to = Math.max(0, Math.min(times.length - 1, (now < 0 ? times.length - 1 : now) + by));
+      this.at = to === times.length - 1 ? null : times[to]; // the newest is followed
+      this.paint();
+    };
+    this.el.prev.onclick = () => step(-1);
+    this.el.next.onclick = () => step(1);
+    this.el.motion.onchange = () => { keep(); this.paint(); };
+    this.el.sfc.onchange = () => { keep(); this.wanted = ''; this.paint(); };
     this.el.plot.addEventListener('click', (e) => this.tap(e));
-    new ResizeObserver(() => { if (!root.hidden) this.paint(); }).observe(this.el.body);
+    const resized = new ResizeObserver(() => { if (!root.hidden) this.paint(); });
+    resized.observe(this.el.body);
+    resized.observe(this.el.hodo);
     setInterval(() => { if (!root.hidden && !document.hidden) this.follow(); }, 15000);
   }
 
@@ -80,7 +116,7 @@ export class VwpWindow {
     const step = live ? 120000 : 60000;
     const want = `${site} ${hours} ${Math.floor(time / step)}`;
     if (want === this.asked || this.busy) return;
-    if (site !== this.site) { this.data = null; this.picked = null; this.note = 'Reading the wind profile…'; }
+    if (site !== this.site) { this.data = null; this.picked = null; this.at = null; this.one = null; this.wanted = ''; this.note = 'Reading the wind profile…'; }
     this.asked = want;
     this.site = site;
     this.busy = true;
@@ -103,6 +139,11 @@ export class VwpWindow {
     if (this.root.hidden) return;
     const { el, data } = this;
     el.title.textContent = `VWP · ${this.site ?? ''}`;
+    const hodo = this.tab === 'hodo';
+    el.tabs.forEach((b, i) => b.setAttribute('aria-pressed', String(i === (hodo ? 1 : 0))));
+    el.hodo.hidden = !hodo;
+    for (const part of [el.body, el.read, el.legend, el.top]) part.hidden = hodo;
+    if (hodo) { this.paintHodo(); return; }
     if (!data) {
       el.axis.innerHTML = '';
       el.plot.innerHTML = `<p>${this.note.replace(/[<&]/g, ' ')}</p>`;
@@ -122,6 +163,68 @@ export class VwpWindow {
     const column = this.picked && data.columns.find((c) => c.time === this.picked.time);
     const level = column?.levels.find((l) => l.ft === this.picked.ft);
     el.read.textContent = this.note || (level ? describeBarb(column.time, level, data.alt) : 'Tap a barb for its wind.');
+  }
+
+  /** Reads the chosen time's full wind table and surface wind, then draws them. */
+  async paintHodo() {
+    const { el, data } = this;
+    const column = data && (data.columns.find((c) => c.time === this.at) ?? data.columns.at(-1));
+    if (!column) {
+      el.stamp.textContent = '';
+      el.chart.innerHTML = '';
+      el.stats.innerHTML = `<p>${this.note.replace(/[<&]/g, ' ')}</p>`;
+      return;
+    }
+    el.stamp.textContent = zulu(column.time);
+    el.prev.disabled = column === data.columns[0];
+    el.next.disabled = column === data.columns.at(-1);
+    const wantSfc = el.sfc.checked;
+    const site = this.site, info = this.context().info;
+    const want = `${site} ${column.time} ${wantSfc} ${data.columns.length} ${Math.floor(Date.now() / 300000)}`;
+    if (want !== this.wanted) {
+      this.wanted = want;
+      if (this.one?.time !== column.time) { el.chart.innerHTML = ''; el.stats.innerHTML = '<p>Reading…</p>'; }
+      const one = { time: column.time, levels: column.levels, coarse: true, sfc: null, sfcNote: '' };
+      try {
+        const file = await this.feed.volume(site, column.time);
+        if (file?.table.length) Object.assign(one, { levels: file.table, coarse: false });
+      } catch { /* the barbs' own levels stand in */ }
+      if (wantSfc) {
+        try {
+          one.sfc = info ? await this.surface.get(info, column.time) : null;
+          if (!one.sfc) one.sfcNote = 'No METAR wind within 50 km of the radar for this time.';
+        } catch (e) { one.sfcNote = `Surface wind unavailable: ${e.message}.`; this.wanted = ''; }
+      }
+      if (want !== this.wanted && this.wanted) return; // a newer choice is being read
+      this.one = one;
+    }
+    this.drawHodo();
+  }
+
+  drawHodo() {
+    const { el, one, data } = this;
+    const showing = data && (data.columns.find((c) => c.time === this.at) ?? data.columns.at(-1));
+    // nothing until the read for the time on the stamp has landed
+    if (!one || !showing || one.time !== showing.time || this.tab !== 'hodo') return;
+    const srv = this.context().srv;
+    el.motion.options[2].textContent = `SRV setting ${srv.dir}° ${srv.kt} kt`;
+    const motion = el.motion.value === 'srv' ? srv : el.motion.value;
+    const profile = buildProfile(one.levels, data.alt, one.sfc);
+    const a = analyze(profile, motion);
+    // as big as fits above the fold, so the whole picture shows at once
+    const size = Math.max(240, Math.min(el.hodo.clientWidth - 4, el.hodo.clientHeight - el.chart.offsetTop + el.hodo.offsetTop - 6, 520));
+    el.chart.innerHTML = profile.points.length > 1 ? hodoSvg(profile, a, motion, size) : '';
+    const measured = profile.points.slice(one.sfc ? 1 : 0);
+    const feet = (m) => (Math.round(m / 0.3048 / 100) * 100).toLocaleString('en-US');
+    const notes = [
+      one.sfc ? `Surface: ${one.sfc.id} METAR ${zulu(one.sfc.time)}, ${Math.round(one.sfc.km)} km from the radar: `
+        + `${one.sfc.kt ? `${String(one.sfc.dir).padStart(3, '0')}° ${one.sfc.kt} kt` : 'calm'}.`
+        : `${one.sfcNote || 'Surface wind not used.'}${measured.length && measured[0].m <= LOW_ENOUGH
+          ? ` Layers start at the lowest radar level, ${feet(measured[0].m)} ft up.` : ''}`,
+      measured.length ? `Radar winds ${feet(measured[0].m)} to ${feet(measured.at(-1).m)} ft AGL (${measured.length} levels`
+        + `${one.coarse ? ', 1,000 ft steps only: this time’s full table was not found' : ''}).` : 'The radar reported no winds this time.',
+    ];
+    el.stats.innerHTML = statsHtml(profile, a, notes);
   }
 
   // the barb nearest the finger, within a finger's width

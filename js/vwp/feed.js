@@ -19,6 +19,18 @@ export class VwpFeed {
     return this.files.get(key);
   }
 
+  /** The file of the volume scan at `time`, with its full wind table, or null. */
+  async volume(site, time) {
+    const minute = Math.floor(time / 60000);
+    const near = (this.keys?.site === site ? this.keys.list : [])
+      .filter((k) => keyTime(k) >= time - 120000 && keyTime(k) <= time + 900000).sort((a, b) => keyTime(a) - keyTime(b));
+    for (const key of near.slice(0, 4)) {
+      const file = await this.read(key);
+      if (Math.floor(file.time / 60000) === minute) return file;
+    }
+    return null;
+  }
+
   /**
    * {columns: oldest first, each {time, levels}, alt (radar ft MSL)} for the
    * `hours` up to `time`, or no columns when the radar made none then.
@@ -27,6 +39,7 @@ export class VwpFeed {
     const from = time - hours * 3600000;
     const keys = [];
     for (let t = from - 3600000; Math.floor(t / DAY) <= Math.floor(time / DAY); t += DAY) keys.push(...await this.list(site, t));
+    this.keys = { site, list: keys };
     let rest = keys.filter((k) => keyTime(k) <= time + 60000).sort((a, b) => keyTime(a) - keyTime(b));
     const columns = new Map();
     let alt = null, oldest = Infinity;

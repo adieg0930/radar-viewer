@@ -1,57 +1,28 @@
-<!doctype html><meta charset="utf-8"><title>radar PRF check</title>
+<!doctype html><meta charset="utf-8"><title>radar PRF table check</title>
 <body style="font:11px monospace;white-space:pre-wrap;background:#111;color:#ddd">
 <script type="module">
-// Checks the PRF table (message 32) against what the radials themselves say:
-// for each cut, the VCP's PRF numbers beside the unambiguous range each beam reports.
-// ?sites=KRTX,KPAH (newest complete volume)
+// The PRF table message (32) of each radar's newest complete volume: its header
+// and what the app's own reader makes of it. ?sites=KRTX,KPAH
 import { newestVolume, volumeChunks, prevVolume } from '../js/data/chunks.js';
 import { fetchObject } from '../js/data/s3.js';
 import { splitRecords } from '../js/decode/level2.js';
 import { bunzip2 } from '../js/decode/bzip2.js';
-import { parseVcp } from '../js/decode/rpg.js';
+const q = new URLSearchParams(location.search);
+await fetch('../js/decode/rpg.js', { cache: 'no-cache' });
+const { readRpg } = await import('../js/decode/rpg.js');
 const say = (s) => document.body.append(s + '\n');
-for (const site of (new URLSearchParams(location.search).get('sites') || 'KRTX').split(',')) {
+for (const site of (q.get('sites') || 'KRTX').split(',')) {
   try {
     const now = await newestVolume(site);
-    const chunks = await volumeChunks(site, prevVolume(now.id));
-    let vcp = null; const tables = {}; const cuts = {};
-    for (const c of chunks) {
-      for (const r of splitRecords(await fetchObject('chunks', c.key)).records) {
-        const u8 = r.compressed ? bunzip2(r.data.slice()) : r.data.slice();
-        const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-        for (let pos = 0; pos + 28 <= u8.length;) {
-          const size = dv.getUint16(pos + 12), type = u8[pos + 15], s = pos + 28;
-          if (type === 31 && size) {
-            const cut = u8[s + 22], az = dv.getFloat32(s + 12), n = dv.getUint16(s + 30);
-            for (let i = 0; i < n && i < 10; i++) {
-              const b = s + dv.getUint32(s + 32 + 4 * i);
-              if (String.fromCharCode(u8[b], u8[b + 1], u8[b + 2], u8[b + 3]) !== 'RRAD') continue;
-              const range = dv.getUint16(b + 6) / 10;
-              const e = cuts[cut] || (cuts[cut] = {});
-              (e[range] || (e[range] = [])).push(Math.round(az));
-            }
-            pos += 12 + size * 2;
-            continue;
-          }
-          if (type === 5 && size) vcp = parseVcp(new DataView(u8.buffer, u8.byteOffset + s, size * 2 - 16)) || vcp;
-          if (type === 32 && size) {
-            let p = s + 4;
-            for (let w = dv.getUint16(s); w > 0; w--) {
-              const kind = dv.getUint16(p), count = dv.getUint16(p + 2); p += 4;
-              tables[kind] = Array.from({ length: count }, (_, i) => dv.getUint32(p + 4 * i) / 1000);
-              p += 4 * count;
-            }
-          }
-          pos += 2432;
-        }
+    const [first] = await volumeChunks(site, prevVolume(now.id));
+    const records = splitRecords(await fetchObject('chunks', first.key)).records.map((r) => (r.compressed ? bunzip2(r.data.slice()) : r.data.slice()));
+    for (const u8 of records) {
+      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      for (let pos = 0; pos + 2432 <= u8.length; pos += 2432) {
+        if (u8[pos + 15] === 32) say(`${site} header: size ${dv.getUint16(pos + 12)} seg ${dv.getUint16(pos + 24)}/${dv.getUint16(pos + 26)}`);
       }
     }
-    say(`${site} VCP ${vcp?.number}`);
-    for (const [k, t] of Object.entries(tables)) say(`  table ${k}: ${t.map((v, i) => `#${i + 1}=${v}(${(149896.229 / v).toFixed(0)}km)`).join(' ')}`);
-    vcp?.cuts.forEach((c, i) => {
-      const got = Object.entries(cuts[i + 1] || {}).map(([range, az]) => `${range}km x${az.length} az${Math.min(...az)}-${Math.max(...az)}`).join('; ');
-      say(`  cut ${i + 1} ${c.angle.toFixed(1)} ${c.wave} surv#${c.surv.prf} dop#${c.doppler.map((d) => d.prf).join('/')} | ${got}`);
-    });
+    say(`${site} read: ${JSON.stringify(readRpg(records).prf ?? null)}`);
   } catch (e) { say(`${site} ERROR ${e.message}`); }
 }
 say('DONE');

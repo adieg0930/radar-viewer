@@ -71,7 +71,7 @@ assert.deepEqual(got.failed.sort(), ['statements', 'warnings', 'watches']);
 got = await feed.at(Date.parse('2026-05-19T00:00:00Z'), false);
 assert.equal(got.alerts.length, 0, 'but never shows it for another time');
 
-assert.equal(productPage('202612311503-KMTR-WGUS86-FLSMTR'), 'https://mesonet.agron.iastate.edu/wx/afos/p.php?pil=FLSMTR&e=202612311503');
+assert.equal(productPage('202612311503-KMTR-WGUS86-FLSMTR'), 'https://iem.weather.im/wx/afos/p.php?pil=FLSMTR&e=202612311503');
 
 // unwarned storms
 const cell = { tvs: 'NONE', mdaSR: null, dbz: 62, vil: 40, hSize: 0.75 };

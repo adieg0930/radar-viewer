@@ -28,7 +28,7 @@ export function parseNotices(text) {
 }
 
 async function notices(site) {
-  const url = `https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=FTM${site.slice(1)}&fmt=text&limit=10`;
+  const url = `https://iem.weather.im/cgi-bin/afos/retrieve.py?pil=FTM${site.slice(1)}&fmt=text&limit=10`;
   const res = await fetch(url, { cache: 'no-store' });
   if (!res.ok) throw new Error(`Notices: HTTP ${res.status}`);
   return parseNotices(await res.text());

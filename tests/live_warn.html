@@ -5,7 +5,8 @@
 <pre id="out">reading…</pre>
 <script type="module">
   // Reads the live warning feeds the way the viewer does and lists what came back.
-  import { AlertFeed, shapeIndex, productText } from '../js/warn/feed.js';
+  import { AlertFeed, shapeIndex, productText, IEM } from '../js/warn/feed.js';
+  import { metarUrl, parseCsv } from '../js/obs/metar.js';
   const json = async (n) => (await fetch(`../data/${n}`, { cache: 'no-cache' })).json();
   const feed = new AlertFeed({ shapes: async () => shapeIndex(await json('county_names.json'), await json('zones.json')) });
   const lines = [];
@@ -21,5 +22,13 @@
       catch (e) { show(`  text failed: ${e.message}`); }
     }
   }
+  try {
+    const res = await fetch(metarUrl(['KY_ASOS'], Date.now() - 2 * 3600000, Date.now()));
+    show(`METARs (KY): HTTP ${res.status}, ${res.ok ? parseCsv(await res.text()).length : 0} reports`);
+  } catch (e) { show(`METARs failed: ${e.message}`); }
+  try {
+    const res = await fetch(`${IEM}/cgi-bin/afos/retrieve.py?pil=FTMPAH&fmt=text&limit=1`);
+    show(`radar outage notices: HTTP ${res.status}`);
+  } catch (e) { show(`radar outage notices failed: ${e.message}`); }
   show('done');
 </script>

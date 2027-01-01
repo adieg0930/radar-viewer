@@ -1,7 +1,7 @@
 // Surface observations (METARs) from the Iowa Environmental Mesonet ASOS service.
 // (aviationweather.gov sends no CORS header, so a browser page cannot read it.)
 
-const SERVICE = 'https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py';
+const SERVICE = 'https://iem.weather.im/cgi-bin/request/asos.py';
 
 // rough state boxes [west, south, east, north], only used to pick which networks to ask for
 const STATES = {

@@ -1,7 +1,8 @@
 // Watches, warnings and advisories from the Iowa Environmental Mesonet (IEM),
 // for any time: storm-based warning polygons, special weather statements and the
 // county/zone products (watches, flood watches, areal flood products).
-export const IEM = 'https://mesonet.agron.iastate.edu';
+// IEM's own Cloudflare-fronted address; its usual one has been timing out and now redirects here.
+export const IEM = 'https://iem.weather.im';
 
 /** Layer groups, listed in the order they are drawn (last on top). */
 export const GROUPS = [

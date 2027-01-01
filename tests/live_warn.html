@@ -5,12 +5,15 @@
 <pre id="out">reading…</pre>
 <script type="module">
   // Reads the live warning feeds the way the viewer does and lists what came back.
-  import { AlertFeed, shapeIndex, productText, IEM } from '../js/warn/feed.js';
-  import { metarUrl, parseCsv } from '../js/obs/metar.js';
+  // fetched fresh, so the browser's ten-minute cache of the site cannot hide a change
+  const fresh = `?t=${Date.now()}`;
+  const { AlertFeed, shapeIndex, productText, IEM } = await import(`../js/warn/feed.js${fresh}`);
+  const { metarUrl, parseCsv } = await import(`../js/obs/metar.js${fresh}`);
   const json = async (n) => (await fetch(`../data/${n}`, { cache: 'no-cache' })).json();
   const feed = new AlertFeed({ shapes: async () => shapeIndex(await json('county_names.json'), await json('zones.json')) });
   const lines = [];
   const show = (s) => { lines.push(s); document.getElementById('out').textContent = lines.join('\n'); };
+  show(`address: ${IEM}`);
   for (const [title, time, live] of [['now', Date.now(), true], ['2026-05-20 22:00Z', Date.parse('2026-05-20T22:00:00Z'), false]]) {
     const { alerts, failed } = await feed.at(time, live);
     const count = {};

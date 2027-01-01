@@ -1137,17 +1137,21 @@ function render() {
   if (L.interstates) L.interstates.visible = o.roads && z >= 5;
   if (L.cwa) L.cwa.visible = o.cwa;
   if (L.cwaLit) L.cwaLit.visible = o.cwa;
-  // with no office to single out, every outline keeps the chosen color
-  for (const [layer, color, width] of [[L.counties, o.countyColor, o.countyWidth],
-    [L.cwa, L.cwaLit ? CWA_OTHER : o.cwaColor, o.cwaWidth], [L.cwaLit, o.cwaColor, o.cwaWidth]]) {
-    if (layer) Object.assign(layer, { color: rgba(color), width: width * dpr });
+  // outline colors are set panel by panel below
+  for (const [layer, width] of [[L.counties, o.countyWidth], [L.cwa, o.cwaWidth], [L.cwaLit, o.cwaWidth]]) {
+    if (layer) layer.width = width * dpr;
   }
+  if (L.counties) L.counties.color = rgba(o.countyColor);
   map.clear();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   panelRects().forEach((rect, i) => {
     const panel = state.panels[i];
     const colors = panel.field ? colorsFor(panel.field.table) : null;
+    // a national MRMS grid belongs to no one radar, so no office is singled out on it
+    const national = !!mrmsOf(panel.product);
+    if (L.cwaLit) L.cwaLit.color = rgba(national ? CWA_OTHER : o.cwaColor);
+    if (L.cwa) L.cwa.color = rgba(national || L.cwaLit ? CWA_OTHER : o.cwaColor);
     map.drawPanel({ x: Math.round(rect.x * dpr), y: Math.round(rect.y * dpr), w: Math.round(rect.w * dpr), h: Math.round(rect.h * dpr) },
       { cx: state.view.cx, cy: state.view.cy, scale: worldPx() * dpr }, panel.field, colors, o.smooth);
     ctx.save();

@@ -195,7 +195,16 @@ export class GLMap {
     gl.vertexAttribDivisor(at, 1);
     gl.bindVertexArray(null);
     // width (device pixels) stays 0 for layers drawn as plain lines
-    this.layers[name] = { vao, segments, count: n / 2, color, thick, width: 0, visible: true };
+    this.layers[name] = { vao, segments, buf, count: n / 2, color, thick, width: 0, visible: true };
+  }
+
+  removeLayer(name) {
+    const gl = this.gl, layer = this.layers[name];
+    if (!layer) return;
+    gl.deleteVertexArray(layer.vao);
+    gl.deleteVertexArray(layer.segments);
+    gl.deleteBuffer(layer.buf);
+    delete this.layers[name];
   }
 
   /** Free the textures of a field that will not be drawn again. */

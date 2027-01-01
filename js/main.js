@@ -545,7 +545,23 @@ function cwaOutlines(data) {
   });
   $('homeCwa').replaceChildren(new Option('Radar’s office', ''), ...cwas.map((c) => new Option(`${c.wfo} · ${c.name}`, c.wfo)));
   $('homeCwa').value = state.homeCwa;
-  map.addLayer('cwa', data.flatMap((c) => c[2]), [1, 0.62, 0.15, 0.95], true);
+  litCwa = undefined; // the next draw builds the outlines
+}
+
+// The office whose area holds the radar on screen is outlined in the chosen color, the others in gray.
+const CWA_OTHER = '#9aa0a8';
+let litCwa; // an entry of cwas, or null when the radar is in none; undefined until built
+function lightCwa() {
+  if (!cwas.length) return;
+  const id = (state.localFile && state.panels[0].field?.site) || state.site;
+  const s = sites.find((x) => x.id === id);
+  const lit = (s && cwas.find((c) => covers(c, s.lon, s.lat))) ?? null;
+  if (lit === litCwa) return;
+  litCwa = lit;
+  map.removeLayer('cwa');
+  map.removeLayer('cwaLit');
+  map.addLayer('cwa', cwas.filter((c) => c !== lit).flatMap((c) => c.rings), rgba(CWA_OTHER));
+  if (lit) map.addLayer('cwaLit', lit.rings, rgba(state.opts.cwaColor)); // added last, so on top
 }
 
 /** Volume time of the radar product on screen, if any panel shows one. */
@@ -1110,12 +1126,16 @@ function render() {
     if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
   }
   const z = state.view.zoom, o = state.opts;
+  lightCwa();
   const L = map.layers;
   if (L.counties) L.counties.visible = o.counties && z >= 5;
   if (L.roads) L.roads.visible = o.roads && z >= 6.5;
   if (L.interstates) L.interstates.visible = o.roads && z >= 5;
   if (L.cwa) L.cwa.visible = o.cwa;
-  for (const [layer, color, width] of [[L.counties, o.countyColor, o.countyWidth], [L.cwa, o.cwaColor, o.cwaWidth]]) {
+  if (L.cwaLit) L.cwaLit.visible = o.cwa;
+  // with no office to single out, every outline keeps the chosen color
+  for (const [layer, color, width] of [[L.counties, o.countyColor, o.countyWidth],
+    [L.cwa, L.cwaLit ? CWA_OTHER : o.cwaColor, o.cwaWidth], [L.cwaLit, o.cwaColor, o.cwaWidth]]) {
     if (layer) Object.assign(layer, { color: rgba(color), width: width * dpr });
   }
   map.clear();
@@ -2018,8 +2038,8 @@ async function init() {
   // map layers arrive independently of radar data
   const layer = (file, add) => loadJson(file).then((d) => { add(d); draw(); }).catch((e) => status(e.message, true));
   const order = () => {
-    const { counties, roads, interstates, states, cwa } = map.layers;
-    map.layers = Object.fromEntries(Object.entries({ counties, roads, interstates, states, cwa }).filter(([, v]) => v));
+    const { counties, roads, interstates, states, cwa, cwaLit } = map.layers;
+    map.layers = Object.fromEntries(Object.entries({ counties, roads, interstates, states, cwa, cwaLit }).filter(([, v]) => v));
   };
   layer('counties.json', (d) => { map.addLayer('counties', d, [0.55, 0.5, 0.42, 0.55]); order(); });
   layer('states.json', (d) => { map.addLayer('states', d, [0.95, 0.95, 0.95, 0.85], true); order(); });

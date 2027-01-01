@@ -135,6 +135,10 @@ The CWA color marks the office whose area holds the radar on screen; the other o
 On MRMS grids, which belong to no one radar, every office gets the CWA color.
 **Options → Bottom-right menu** (on by default) shows or hides the stack of buttons in that corner.
 **Options → Radar info** (on by default) puts the VCP, gate and azimuth spacing and the scan's largest value top left.
+**Options → Cities** labels towns, more of them the further you zoom in. The larger ones come with the app
+(GeoNames); from zoom 7 every incorporated town and census designated place in view is added from the
+Census Bureau's TIGERweb service, with its 2020 population. Communities the Census does not list are not shown.
+
 **Options → Melting layer** draws the four rings of the radar's Level III ML product for the tilt on screen,
 dotted for the beam edges and solid for the beam center, in a color and thickness you choose.
 The boundaries are the NWS November 2020 set, so a recent change may be missing.

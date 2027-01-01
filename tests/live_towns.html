@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Town list check</title>
+<pre id="out">reading…</pre>
+<script type="module">
+  // Loads the Census blocks around Paducah the way the map does and counts them.
+  const { CensusTowns } = await import(`../js/towns/census.js?t=${Date.now()}`);
+  const out = document.getElementById('out');
+  const base = await (await fetch('../data/cities.json')).json();
+  const towns = new CensusTowns({ onChange: show });
+  function show() {
+    const near = towns.list.filter(([, lon, lat]) => lon >= -89.5 && lon <= -88 && lat >= 36.6 && lat <= 37.5);
+    out.textContent = `failed: ${towns.failed}\nblocks loaded: ${towns.blocks.size}\nlist: ${base.length} -> ${towns.list.length}\n`
+      + `around Paducah: ${near.map((p) => `${p[0]} ${p[3]}`).join(', ')}\n${towns.blocks.size || towns.failed ? 'done' : ''}`;
+  }
+  towns.setBase(base);
+  towns.want([-89.5, 36.6, -88, 37.5]);
+</script>

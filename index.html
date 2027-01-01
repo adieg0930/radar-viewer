@@ -84,6 +84,8 @@
   <div class="linestyle"><input type="color" data-opt="countyColor" aria-label="County line color"> <input type="range" data-opt="countyWidth" min="0.5" max="6" step="0.5" aria-label="County line thickness"></div>
   <label><input type="checkbox" data-opt="roads"> Highways</label>
   <label><input type="checkbox" data-opt="cities"> Cities</label>
+  <p class="hint">Smaller towns appear as you zoom in (U.S. Census Bureau, 2020).</p>
+  <p class="hint" id="townNote" hidden>The Census town list is not answering, so only the larger towns show.</p>
   <label><input type="checkbox" data-opt="sites"> Radar sites</label>
   <label><input type="checkbox" data-opt="rings"> Range rings (nm)</label>
   <label><input type="checkbox" data-opt="cwa"> CWA boundaries</label>
@@ -213,6 +215,7 @@
       'js/probsevere/layer.js',
       'js/melting/feed.js',
       'js/melting/layer.js',
+      'js/towns/census.js',
       'js/worker.js',
     ];
     const sheet = document.querySelector('link[rel="stylesheet"]');

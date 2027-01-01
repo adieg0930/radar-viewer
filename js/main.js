@@ -29,6 +29,7 @@ import { drawAlerts, colorOf } from './warn/layer.js';
 import { ProbSevereFeed, MAX_AGE as PS_MAX_AGE } from './probsevere/feed.js';
 import { drawProbSevere, probColor } from './probsevere/layer.js';
 import { MeltingFeed } from './melting/feed.js';
+import { CensusTowns } from './towns/census.js';
 import { drawMelting } from './melting/layer.js';
 
 const $ = (id) => document.getElementById(id);
@@ -83,6 +84,8 @@ const engine = rpcWorker(new URL('./worker.js', import.meta.url));
 const bzPool = Array.from({ length: Math.min(8, Math.max(2, (navigator.hardwareConcurrency || 4) - 1)) },
   () => rpcWorker(new URL('./decode/bzworker.js', import.meta.url)));
 let cities = [];
+// small towns are added to the bundled cities as the map is zoomed in
+const towns = new CensusTowns({ onChange: () => { cities = towns.list; $('townNote').hidden = !towns.failed; draw(); } });
 
 // ---------------------------------------------------------------- colour tables
 const custom = store.get('tables', {});
@@ -1253,7 +1256,8 @@ function text(str, x, y, color = '#fff', align = 'left') {
 function drawCities(rect) {
   if (!state.opts.cities) return;
   const z = state.view.zoom;
-  const minPop = z < 5 ? 1e6 : z < 6 ? 300000 : z < 7 ? 90000 : z < 8 ? 30000 : z < 9 ? 10000 : z < 10 ? 4000 : 1000;
+  const minPop = z < 5 ? 1e6 : z < 6 ? 250000 : z < 7 ? 50000 : z < 8 ? 10000 : z < 9 ? 1500 : 0;
+  if (z >= 7) towns.want(viewBounds(rect));
   const taken = new Set();
   ctx.font = '11px system-ui, sans-serif';
   for (const [name, lon, lat, pop] of cities) {
@@ -2120,7 +2124,7 @@ async function init() {
     map.addLayer('interstates', d.filter((r) => r.i).map((r) => r.p), [0.75, 0.3, 0.2, 0.8]);
     order();
   });
-  layer('cities.json', (d) => { cities = d; });
+  layer('cities.json', (d) => { towns.setBase(d); cities = towns.list; draw(); });
   layer('cwa.json', (d) => { cwaOutlines(d); order(); scan.redraw(); });
   syncLegend();
 

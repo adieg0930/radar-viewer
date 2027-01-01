@@ -299,3 +299,18 @@ dialog input[type="number"] { width: 80px; }
 #rpg .cre table.regions th { font-size: 10px; font-weight: bold; vertical-align: bottom; text-align: center; border: 1px solid; border-color: #eee #555 #555 #eee; padding: 2px 1px; white-space: normal; }
 #rpg .cre table.regions td { background: #b7c6dc; border: 1px solid #000; padding: 2px 3px; color: #000; }
 #rpg .cre table.regions td.blue { background: #557fae; color: #fff; font-weight: bold; text-align: center; }
+
+/* RDA Performance Data: a row of tabs over the open page */
+#rpg .sub.performance .top { flex-wrap: wrap; }
+#rpg .sub.performance .when { margin: 0 0 8px; }
+#rpg .sub.performance .when .white { display: inline-block; padding: 0 8px; border: 2px solid; border-color: #444 #eee #eee #444; }
+#rpg .tabs { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px; border-bottom: 2px solid #eee; }
+#rpg .tabs button { font-size: 11px; padding: 3px 7px; background: #a8957f; border-bottom: 0; border-radius: 4px 4px 0 0; }
+#rpg .tabs button.bad { background: #ffff55; }
+#rpg .tabs button.on { background: #e6d8c6; padding-top: 6px; }
+#rpg .tabs button.on.bad { background: #ffff99; }
+#rpg .sub.performance .page { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 0 10px; align-items: start; padding-top: 8px; }
+#rpg .page table { width: 100%; border-collapse: collapse; font-size: 12px; }
+#rpg .page th { text-align: left; font-weight: bold; padding: 2px 6px 2px 0; }
+#rpg .page td { width: 42%; background: #fff; border: 2px solid; border-color: #555 #eee #eee #555; padding: 0 5px; text-align: right; font-weight: bold; overflow-wrap: anywhere; }
+#rpg .page td.bad { background: #ffff55; }

@@ -3,6 +3,7 @@
 // Layouts from ICD 2620002, as laid out in github.com/danielway/nexrad (MIT).
 import { nexradDate } from './level2.js';
 import { ALARMS } from './alarms.js';
+import { readItems } from './perf.js';
 
 const flags = (v, names) => names.filter(([bit]) => v & bit).map(([, name]) => name);
 const one = (v, names) => flags(v, names).join(', ') || '—';
@@ -62,6 +63,7 @@ export function parsePerformance(dv) {
     noiseH: f(708), noiseV: f(720), // K
     zdrOffset: f(800),
     checkTime: dv.getUint32(936) * 1000,
+    items: readItems(dv), // everything in the message, for the Performance Data window
   };
 }
 

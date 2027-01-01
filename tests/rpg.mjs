@@ -5,8 +5,10 @@ import { MB, groundLevel, colorIndex, offset, sample, probeAt } from '../js/rpg/
 import { parseAlarmHistory } from '../js/rpg/extras.js';
 import { regions } from '../js/rpg/clutter.js';
 import assert from 'node:assert/strict';
+import { ITEMS, TABS } from '../js/decode/perf.js';
+import { perfHtml, shown as perfValue } from '../js/rpg/perf.js';
 import { parseGsm, parseStatusLog, summarizeLog } from '../js/decode/rpgstat.js';
-import { readRpg, parseStatus, parseVcp, parsePrf } from '../js/decode/rpg.js';
+import { readRpg, parseStatus, parsePerformance, parseVcp, parsePrf } from '../js/decode/rpg.js';
 import { LiveStatus, emptyReport, merge, newReport } from '../js/rpg/status.js';
 
 const DAY = 20000; // any modified Julian date
@@ -265,4 +267,29 @@ assert.deepEqual(regions(segment), [
   { start: 68, stop: 246, op: 2, from: 212, to: 312 },
   { start: 0, stop: 20, op: 0, from: 350, to: 10 },
 ]);
+// the performance message: every item is read from its ICD halfword
+{
+  const dv = new DataView(new ArrayBuffer(960)), at = (hw) => (hw - 1) * 2;
+  dv.setUint16(at(235), 1); dv.setUint16(at(283), 69); dv.setFloat32(at(209), 688.8); dv.setUint32(at(217), 70000);
+  dv.setUint16(at(444), 5); dv.setFloat32(at(223), 2); [...'IRIS'].forEach((c, i) => dv.setUint8(at(100) + i, c.charCodeAt(0)));
+  const p = parsePerformance(dv);
+  assert.deepEqual([p.items[235], p.items[283], p.items[217], p.items[100], p.items[223], p.fuel, p.recycles], [1, 69, 70000, 'IRIS', 2, 69, 70000]);
+  const item = (hw) => ITEMS.find((i) => i.hw === hw), of = (hw) => perfValue(item(hw), p.items[hw]);
+  assert.deepEqual(of(235), { text: 'Generator Power', bad: true });
+  assert.deepEqual(of(233), { text: 'Fail', bad: true }); // 0 is the fault here
+  assert.deepEqual(of(137), { text: 'OK', bad: false });
+  assert.deepEqual(of(444), { text: 'Fail: Doppler', bad: true });
+  assert.equal(of(283).text, '69%');
+  assert.equal(of(209).text, '688.8 kW');
+  assert.equal(of(469).text, 'N/A');
+  assert.equal(perfValue(item(261), 20, true).text, '68.0 °F');
+  assert.equal(perfValue(item(261), NaN).text, 'N/A');
+  assert.equal(perfValue(item(2), 9).text, 'Code 9');
+  assert.equal(new Set(ITEMS.map((i) => i.hw)).size, ITEMS.length); // no halfword listed twice
+  assert.ok(ITEMS.every((i) => i.hw >= 2 && i.hw <= 480));
+  const report = { performance: { ...p, time: Date.UTC(2026, 11, 31, 12) } };
+  for (const [id] of TABS) assert.match(perfHtml(report, { tab: id, close: '' }), /<fieldset>/);
+  assert.match(perfHtml(report, { tab: 'tower', close: '' }), /Generator Fuel Level<\/th><td>69%/);
+  assert.match(perfHtml({ performance: null }, { close: '', live: true }), /No performance message/);
+}
 console.log('rpg: ok');

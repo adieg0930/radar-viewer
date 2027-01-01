@@ -27,7 +27,7 @@ if (q.get('log')) {
 // ?panel=KXXX shows the real status panel fed by that radar's live data
 if (q.get('panel')) {
   // skip whatever older copy of the modules the browser still holds
-  await Promise.all(['rpg/panel', 'rpg/envdata', 'rpg/misc', 'rpg/clutter', 'decode/level3', 'products/field', 'data/s3', 'env/hrrr', 'env/profile', 'rpg/status', 'rpg/extras', 'decode/l3info', 'decode/rpgstat', 'decode/rpg']
+  await Promise.all(['rpg/panel', 'rpg/envdata', 'rpg/misc', 'rpg/clutter', 'decode/level3', 'products/field', 'data/s3', 'env/hrrr', 'env/profile', 'rpg/status', 'rpg/extras', 'rpg/perf', 'decode/perf', 'decode/l3info', 'decode/rpgstat', 'decode/rpg']
     .map((f) => fetch(`../js/${f}.js`, { cache: 'no-cache' })));
   const { StatusPanel } = await import('../js/rpg/panel.js').catch((e) => { document.body.textContent = `load failed: ${e.message}`; throw e; });
   const { Hrrr } = await import('../js/env/hrrr.js');
@@ -46,7 +46,7 @@ if (q.get('panel')) {
   await new Promise(() => {});
 }
 // loaded only now, so the panel above gets the copies it has just refreshed
-await fetch('../js/decode/rpg.js', { cache: 'no-cache' });
+await Promise.all(['perf', 'rpg'].map((f) => fetch(`../js/decode/${f}.js`, { cache: 'no-cache' })));
 const { readRpg } = await import('../js/decode/rpg.js');
 const sites = (q.get('sites') || 'KPAH').split(','), back = Number(q.get('back') || 0);
 const say = (s) => document.body.append(s + '\n');

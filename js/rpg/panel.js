@@ -4,6 +4,7 @@
 import { LiveStatus, fileStatus } from './status.js';
 import { readExtras, readReflectivity } from './extras.js';
 import { clutterHtml, paintClutter, tapPlace } from './clutter.js';
+import { perfHtml } from './perf.js';
 import { ENV_VIEWS } from './envdata.js';
 import { MISC_VIEWS, HALF, groundLevel, wanted, paint, probeAt } from './misc.js';
 
@@ -471,23 +472,7 @@ const VIEWS = {
   },
   performance: {
     title: 'RDA Performance Data',
-    html(report, { fahrenheit }) {
-      const { status: s, performance: p } = report;
-      if (!p) return `<div class="top">${closeButton()}</div><p>No performance message in this data.</p>`;
-      const temp = (c) => (Number.isFinite(c) && Math.abs(c) < 90
-        ? `${(fahrenheit ? c * 1.8 + 32 : c).toFixed(1)} °${fahrenheit ? 'F' : 'C'}` : '—');
-      const num = (v, unit, digits = 0) => (Number.isFinite(v) ? `${v.toFixed(digits)} ${unit}` : '—');
-      return `<div class="top">${closeButton()}</div><h4>Transmitter and receiver</h4>${table([
-        row('Transmitter', p.transmitter), row('Peak power', num(p.peakPower, 'kW')), row('Average power', num(s.txPower, 'W')),
-        row('Noise temp H / V', `${num(p.noiseH, 'K')} / ${num(p.noiseV, 'K')}`),
-        row('Calibration H / V', `${num(s.calibH, 'dB', 2)} / ${num(s.calibV, 'dB', 2)}`), row('ZDR offset', num(p.zdrOffset, 'dB', 2)),
-      ])}<h4>Site</h4>${table([
-        row('Shelter', temp(p.shelterTemp)), row('Outside', temp(p.outsideTemp)), row('Radome', temp(p.radomeTemp)),
-        row('Transmitter air', temp(p.transmitterTemp)), row('Generator shelter', temp(p.generatorTemp)),
-        row('Generator fuel', `${p.fuel}%`), row('Generator switch', p.generatorAuto ? 'Auto' : 'Manual'),
-        row('Radome hatch', p.radomeHatchOpen ? 'Open' : 'Closed'), row('Route to RPG', p.route),
-      ])}`;
-    },
+    html: (report, { fahrenheit, tab, live }) => perfHtml(report, { tab, fahrenheit, live, close: closeButton() }),
   },
 };
 
@@ -567,6 +552,8 @@ export class StatusPanel {
     if (act.startsWith('seg')) this.segment = Number(act.slice(3));
     else if (act === 'kts' || act === 'ms') this.units = act;
     else if (act === 'ukm' || act === 'unm') this.nm = act === 'unm';
+    else if (act.startsWith('tab:')) this.tab = act.slice(4);
+    else if (act === 'reread') { this.refresh(); return; }
     else if (act === 'unzoom') this.zoom = { k: 1, x: 0, y: 0 };
     else if (act === 'rebg') this.background = null;
     else if (act === 'zoomhint') return;
@@ -589,7 +576,7 @@ export class StatusPanel {
     const model = this.view.startsWith('env') || viewer ? this._profile(report, info) : null;
     if (viewer) this._grid(report, info, model);
     const background = this.view === 'clutter' && report.clutter ? this._background(report, info) : null;
-    const out = render(report, this.view, { ...info, nm: this.nm, background, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data, model, units: this.units, mdv: this.mdv });
+    const out = render(report, this.view, { ...info, nm: this.nm, background, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data, model, units: this.units, mdv: this.mdv, tab: this.tab });
     let hci = this.body.querySelector('.hci');
     if (!hci) {
       this.body.innerHTML = `<div class="hci"><div class="main"></div>${apps()}<div class="msgs"></div></div>`;

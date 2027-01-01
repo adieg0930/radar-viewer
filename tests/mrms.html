@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MRMS check</title>
+<pre id="out">starting…</pre>
+<script type="module">
+// Reads the newest file of each product and says what is in it. ?from=0&n=30&region=CONUS
+const q = new URL(location).searchParams;
+const from = +q.get('from') || 0, n = +q.get('n') || 30, region = q.get('region') || 'CONUS', v = q.get('v') || '1';
+await Promise.all(['../js/mrms/catalog.js', '../js/mrms/data.js', '../js/mrms/grid.js', '../js/mrms/worker.js', '../js/data/s3.js', '../js/data/rpc.js']
+  .map((f) => fetch(f, { cache: 'no-cache' })));
+const { PRODUCTS } = await import(`../js/mrms/catalog.js?v=${v}`);
+const { keyAt, loadGrid } = await import(`../js/mrms/data.js?v=${v}`);
+const out = document.getElementById('out');
+const lines = [`${region} products ${from}..${from + n - 1} of ${PRODUCTS.length} at ${new Date().toISOString().slice(0, 19)}Z`];
+const show = () => { out.textContent = lines.join('\n'); };
+show();
+for (const [i, p] of PRODUCTS.slice(from, from + n).entries()) {
+  const km = p.levels ? 3 : 0.5;
+  try {
+    const key = await keyAt(region, p, km, Date.now());
+    if (!key) { lines.push(`${from + i} NONE ${p.id}`); show(); continue; }
+    const t0 = performance.now();
+    const g = await loadGrid(key, p, 3500);
+    const data = g.levels[0].data;
+    let lo = Infinity, hi = -Infinity, count = 0;
+    for (let k = 0; k < data.length; k++) {
+      const x = (g.r + data[k] * g.e) * g.d;
+      if (x > p.floor) { count++; if (x < lo) lo = x; if (x > hi) hi = x; }
+    }
+    lines.push(`${from + i} OK ${p.id} ${key.slice(-22, -9)} code ${g.code} t${g.template}/${g.bits}b ${g.nx * g.thinned}x${g.ny * g.thinned} d${(g.dx / g.thinned).toFixed(3)} nw ${g.lat0.toFixed(1)},${g.lon0.toFixed(1)} data ${count ? `${+lo.toPrecision(4)}..${+hi.toPrecision(4)} n${count}` : 'none'} ${Math.round(performance.now() - t0)}ms`);
+  } catch (e) { lines.push(`${from + i} ERR ${p.id} ${e.message}`); }
+  show();
+}
+lines.push('DONE');
+show();
+</script>
+<style>pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; }</style>

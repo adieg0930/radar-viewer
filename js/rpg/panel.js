@@ -288,7 +288,8 @@ const ICONS = {
   prf: `<circle cx="12" cy="11" r="8" class="solid"/>${crate(7, 20, 10, 10)}<path d="M20 11H24"/><path d="M26 9.5V12.5M30 8.5V13.5M34 7V15M38 5.5V16.5M42 4V18" style="stroke-width:2.6"/>${words('PRF', 24, 38, 14)}${words('CONTROL', 24, 46, 32)}`,
   perf: `<circle cx="24" cy="17" r="16" class="solid"/><g class="ink">${words('RDA', 24, 12, 15)}${words('PERF', 24, 20, 20)}${words('DATA', 24, 28, 20)}</g>${crate(12, 34, 24, 13)}`,
   console: `<path d="M12 3H36V22H12ZM16 8H32M16 12H32M16 16H32M9 25H39V30H9ZM13 27.5H35"/>${words('CONSOLE', 24, 38, 32)}${words('MESSAGES', 24, 46, 40)}`,
-  environ: `${words('ENVIRON', 2, 23, 30, 'start')}${words('DATA', 2, 32, 17, 'start')}<path d="M41 3V43M41 3H34V8M41 15L33 12M37 13.5L36 16M41 27L33 23M41 38L34 34"/><circle cx="41" cy="44" r="2"/>`,
+  // a wind profile: each barb points from the staff to where its wind comes from, feathers on top
+  environ: `${words('ENVIRON', 2, 23, 29, 'start')}${words('DATA', 2, 32, 17, 'start')}<path d="M43 2V45M43 8H33M33 8L32 3M35.5 8L34.5 3M38 8L37.5 5.5M43 14L33 18M33 18L30.5 14M35.5 17L34 14.5M43 24L36 30M36 30L33 27M38.5 28L37 26.5M43 44L37 41"/><path d="M37 41L40 37.5L40.5 42.75Z" style="fill:#fff"/>`,
   blockage: `<path d="M2 24L12 9L22 24M26 20L35 5L45 20M13 36L25 19L37 36"/><path class="solid" d="M7 16.5L12 9L17 16.5L12 14ZM30 12.5L35 5L40 12.5L35 10ZM19 27.5L25 19L31 27.5L25 24Z"/>${words('BLOCKAGE', 24, 45, 40)}`,
   misc: '<g class="big"><text x="5" y="16">M</text><text x="17" y="26">I</text><text x="24" y="35">S</text><text x="34" y="44">C</text></g>',
 };

@@ -223,7 +223,42 @@ export class Hrrr {
     return good.length ? { speed: good.reduce((a, b) => a + b, 0) / good.length, valid: hour * HOUR } : null;
   }
 
-  /** One wind file, kept once read. */
+  /**
+   * Some fields over the square reaching `km` from a place, read file by file:
+   * {lat, lon, valid, get(name, lat, lon)}, or null where HRRR cannot help.
+   * `wanted` is [set, level folder, variable] for each.
+   */
+  async area(lat, lon, time, km, wanted) {
+    const at = gridPoint(lat, lon);
+    if (!at) return null;
+    const f = this.find(time);
+    if (f.pending) await f.promise;
+    const { hour } = f;
+    if (hour === null || hour === undefined) return null;
+    const reach = Math.ceil((km * 1000) / STEP);
+    const range = (mid, n) => {
+      const a = Math.floor(Math.max(0, mid - reach) / CHUNK), b = Math.floor(Math.min(n - 1, mid + reach) / CHUNK);
+      return Array.from({ length: b - a + 1 }, (_, i) => a + i);
+    };
+    const squares = new Map();
+    await Promise.all(range(at.row, NY).flatMap((j) => range(at.col, NX).map(async (i) => {
+      const got = await Promise.all(wanted.map(([set, level, name]) => this.wind(this.path(hour, set, level, name, `${j}.${i}`))));
+      squares.set(`${j}.${i}`, Object.fromEntries(wanted.map(([, , name], k) => [name, got[k]])));
+    })));
+    return {
+      lat,
+      lon,
+      valid: hour * HOUR,
+      get(name, la, lo) {
+        const p = gridPoint(la, lo);
+        const square = p && squares.get(`${Math.floor(p.row / CHUNK)}.${Math.floor(p.col / CHUNK)}`);
+        const x = square ? square[name][(p.row % CHUNK) * CHUNK + (p.col % CHUNK)] : NaN;
+        return x > -9000 ? x : NaN;
+      },
+    };
+  }
+
+  /** One file of one field, kept once read. */
   wind(url) {
     let p = this.winds.get(url);
     if (!p) {
@@ -233,7 +268,7 @@ export class Hrrr {
       });
       this.winds.set(url, p);
       p.catch(() => this.winds.delete(url));
-      if (this.winds.size > 60) this.winds.delete(this.winds.keys().next().value);
+      if (this.winds.size > 120) this.winds.delete(this.winds.keys().next().value);
     }
     return p;
   }

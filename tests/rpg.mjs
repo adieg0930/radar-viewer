@@ -1,6 +1,7 @@
 // Radar status messages, alarm decoding and following the chunk feed.
 import { Sweep, filterAlarms, render, cutTag } from '../js/rpg/panel.js';
 import { temperatureHeights, barb } from '../js/rpg/envdata.js';
+import { MB, groundLevel, colorIndex, offset, sample, probeAt } from '../js/rpg/misc.js';
 import { parseAlarmHistory } from '../js/rpg/extras.js';
 import assert from 'node:assert/strict';
 import { parseGsm, parseStatusLog, summarizeLog } from '../js/decode/rpgstat.js';
@@ -222,4 +223,21 @@ assert.match(noModel, /No HRRR analysis/);
 assert.doesNotMatch(noModel, /NaN|undefined/);
 const labelled = [...ed.matchAll(/<text x="308" y="([\d.]+)"/g)].map((m) => +m[1]).sort((a, b) => a - b);
 assert.ok(labelled.length === 4 && labelled.every((v, i) => !i || v - labelled[i - 1] >= 9.9));
+
+// ---- Misc and the Model Data Viewer
+const menu = render(radarSays, 'misc', {}).main;
+assert.equal(menu.match(/disabled/g).length, 5);
+assert.match(menu, /data-view="modeldata">Model Data Viewer/);
+assert.deepEqual([groundLevel(1013), groundLevel(1000), groundLevel(840)], [1000, 1000, 825]);
+assert.equal(MB.length, 33);
+assert.deepEqual([colorIndex(-60, [-60, 50]), colorIndex(50, [-60, 50]), colorIndex(-80, [-60, 50])], [0, 15, 0]);
+const [north, east] = [offset(37, -88, 0, 111.2), offset(37, -88, 100, 0)];
+assert.ok(Math.abs(north[0] - 38) < 0.01 && Math.abs(north[1] + 88) < 0.001 && east[1] > -87 && Math.abs(east[0] - 37) < 0.01);
+const flat = { lat: 37, lon: -88, valid: air.valid, get: (name) => ({ TMP: 283.15, DPT: 283.15, HGT: 1000, PRES: 99000 })[name] };
+assert.deepEqual([sample(flat, 'T', 37, -88).value.toFixed(1), sample(flat, 'RH', 37, -88).value, sample(flat, 'SP', 37, -88).value], ['10.0', 100, 990]);
+assert.deepEqual(probeAt(flat, 'T', 1, 0.5), { azran: '90° 216 nm', hgt: '3.3 kft', value: '10.0 C' });
+const viewer = render(radarSays, 'modeldata', { mdv: { level: 925, field: 'T', rings: true, grid: { data: flat } } }).main;
+assert.match(viewer, /Temperature Level: 925 mb · Valid Date\/Time: 12\/31\/2026 18:00:00 · Fcst Hour: 00/);
+assert.doesNotMatch(viewer, /NaN|undefined/);
+assert.match(render(radarSays, 'modeldata', { mdv: { level: 925, grid: { data: null } } }).main, /No HRRR analysis/);
 console.log('rpg: ok');

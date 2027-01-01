@@ -4,6 +4,7 @@
 import { LiveStatus, fileStatus } from './status.js';
 import { readExtras } from './extras.js';
 import { ENV_VIEWS } from './envdata.js';
+import { MISC_VIEWS, HALF, groundLevel, wanted, paint, probeAt } from './misc.js';
 
 const POLL_MS = 4000;
 const EXTRAS_MS = 5 * 60000; // how often the notices and products are read again
@@ -265,7 +266,7 @@ const ICONS = {
 const APPS = [
   ['Base Data Display', 'close', 'base'], ['Clutter Regions', 'clutter', 'clutter'], ['Bypass Map Display', '', 'bypass'],
   ['PRF Control', 'prf', 'prf'], ['RDA Performance Data', 'performance', 'perf'], ['Console Messages', 'console', 'console'],
-  ['Environmental Data', 'environ', 'environ'], ['Blockage Data Display', '', 'blockage'], ['Miscellaneous', '', 'misc'],
+  ['Environmental Data', 'environ', 'environ'], ['Blockage Data Display', '', 'blockage'], ['Miscellaneous', 'misc', 'misc'],
 ];
 const apps = () => `<div class="apps">${APPS.map(([name, view, icon]) => `<button ${view ? `data-view="${view}"` : 'disabled title="Not in any feed this app can read"'}>
   <svg viewBox="0 0 44 38" class="icon ${icon}">${ICONS[icon]}</svg>${name}</button>`).join('')}</div>`;
@@ -406,6 +407,7 @@ const VIEWS = {
     },
   },
   ...ENV_VIEWS,
+  ...MISC_VIEWS,
   vcp: {
     title: 'VCP and Mode Control',
     html(report, { live, extra }) {
@@ -514,8 +516,10 @@ export class StatusPanel {
    * source() -> { site, live, id, bytes: async () } for what is on screen; `id`
    * and `bytes` are only used for archive data.
    */
-  constructor({ el, body, decode, source, fahrenheit, profile }) {
-    Object.assign(this, { el, body, decode, source, fahrenheit, profile });
+  constructor({ el, body, decode, source, fahrenheit, profile, area }) {
+    Object.assign(this, { el, body, decode, source, fahrenheit, profile, area });
+    this.mdv = { level: null, field: 'T', rings: true, probe: null };
+    this.grids = new Map(); // key -> {at, loading, data, error}
     this.model = null; // { key, at, loading, profile, error }
     this.units = 'kts';
     this.feed = null;
@@ -531,6 +535,13 @@ export class StatusPanel {
     this.segment = 0; // clutter map segment shown
     this.extra = null; // { key, at, data }
     body.addEventListener('click', (e) => {
+      const canvas = e.target.closest('.mdv canvas');
+      if (canvas && this.mdv.grid?.data) {
+        const r = canvas.getBoundingClientRect();
+        this.mdv.probe = probeAt(this.mdv.grid.data, this.mdv.field, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+        this._draw();
+        return;
+      }
       const act = e.target.closest('[data-act]')?.getAttribute('data-act');
       if (act) { this._filter(act); return; }
       const view = e.target.closest('[data-view]')?.getAttribute('data-view');
@@ -553,6 +564,9 @@ export class StatusPanel {
     const read = (name) => this.body.querySelector(`[data-f="${name}"]`)?.value ?? '';
     if (act.startsWith('seg')) this.segment = Number(act.slice(3));
     else if (act === 'kts' || act === 'ms') this.units = act;
+    else if (act.startsWith('lv')) Object.assign(this.mdv, { level: Number(act.slice(2)), probe: null });
+    else if (/^f(T|RH|SP)$/.test(act)) Object.assign(this.mdv, { field: act.slice(1), probe: null });
+    else if (act.startsWith('grid')) this.mdv.rings = act === 'gridon';
     else if (act === 'clear') this.filter = clearFilter();
     else if (act === 'none') this.filter.off = new Set(Object.values(DEVICES));
     else {
@@ -565,8 +579,10 @@ export class StatusPanel {
   _draw() {
     if (!this.last) return;
     const { report, info } = this.last;
-    const model = this.view.startsWith('env') ? this._profile(report, info) : null;
-    const out = render(report, this.view, { ...info, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data, model, units: this.units });
+    const viewer = this.view === 'modeldata';
+    const model = this.view.startsWith('env') || viewer ? this._profile(report, info) : null;
+    if (viewer) this._grid(report, info, model);
+    const out = render(report, this.view, { ...info, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data, model, units: this.units, mdv: this.mdv });
     let hci = this.body.querySelector('.hci');
     if (!hci) {
       this.body.innerHTML = `<div class="hci"><div class="main"></div>${apps()}<div class="msgs"></div></div>`;
@@ -579,6 +595,38 @@ export class StatusPanel {
       if (out[part] !== this.shown[part]) hci.querySelector(`.${part}`).innerHTML = this.shown[part] = out[part];
     }
     this._title(out.title);
+    const canvas = viewer && this.mdv.grid?.data && hci.querySelector('.mdv canvas');
+    if (canvas) {
+      paint(canvas, this.mdv.grid.data, this.mdv.field, this.mdv.rings);
+      // the pressure scale is only known once its map has been coloured
+      if (this.mdv.field === 'SP' && !this.mdv.scaled) { this.mdv.scaled = true; this._draw(); this.mdv.scaled = false; }
+    }
+  }
+
+  /** The viewer's fields for the level on show, read once each. */
+  _grid(report, { site }, model) {
+    const m = this.mdv;
+    // it opens on the level nearest the ground, which the radar's profile gives
+    if (m.level === null) {
+      if (model.loading) { m.grid = { loading: true }; return; }
+      m.level = model.profile ? groundLevel(model.profile.levels[0].p) : 1000;
+    }
+    const time = report.radial?.time ?? report.status.time;
+    const key = `${site}@${Math.round(time / 3600000)}:${m.field === 'SP' ? 'sfc' : m.level}`;
+    let entry = this.grids.get(key);
+    if (!entry || (!entry.loading && !entry.data && Date.now() - entry.at >= RETRY_MS)) {
+      entry = { at: Date.now(), loading: true };
+      this.grids.set(key, entry);
+      if (this.grids.size > 4) this.grids.delete(this.grids.keys().next().value);
+      const done = (got) => {
+        Object.assign(entry, got, { loading: false, at: Date.now() });
+        if (this.open) this._draw();
+      };
+      Promise.resolve(this.area?.(site, time, HALF, wanted(m.field, m.level))).then(
+        (data) => done({ data }), (e) => done({ error: `HRRR: ${e.message}` }),
+      );
+    }
+    m.grid = entry;
   }
 
   /** The model's profile at the radar, read only once a window asks for it. */

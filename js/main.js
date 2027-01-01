@@ -171,6 +171,10 @@ const statusPanel = new StatusPanel({
     const site = sites.find((s) => s.id === id);
     return site ? (await model.at(site.lat, site.lon, time)).profile ?? null : null;
   },
+  area: async (id, time, km, wanted) => {
+    const site = sites.find((s) => s.id === id);
+    return site ? model.area(site.lat, site.lon, time, km, wanted) : null;
+  },
   decode: async (bytes) => (await decodeL2(bytes)).records,
 });
 

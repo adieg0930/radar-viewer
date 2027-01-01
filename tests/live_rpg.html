@@ -10,7 +10,7 @@ const q = new URLSearchParams(location.search);
 // ?panel=KXXX shows the real status panel fed by that radar's live data
 if (q.get('panel')) {
   // skip whatever older copy of the modules the browser still holds
-  await Promise.all(['rpg/panel', 'rpg/envdata', 'env/hrrr', 'env/profile', 'rpg/status', 'rpg/extras', 'decode/l3info', 'decode/rpgstat', 'decode/rpg']
+  await Promise.all(['rpg/panel', 'rpg/envdata', 'rpg/misc', 'env/hrrr', 'env/profile', 'rpg/status', 'rpg/extras', 'decode/l3info', 'decode/rpgstat', 'decode/rpg']
     .map((f) => fetch(`../js/${f}.js`, { cache: 'no-cache' })));
   const { StatusPanel } = await import('../js/rpg/panel.js').catch((e) => { document.body.textContent = `load failed: ${e.message}`; throw e; });
   const { Hrrr } = await import('../js/env/hrrr.js');
@@ -23,7 +23,8 @@ if (q.get('panel')) {
   el.append(body); document.body.replaceChildren(el);
   document.body.style.cssText = 'margin:0;height:100vh;position:relative';
   new StatusPanel({ el, body, fahrenheit: () => true,
-    profile: async (id, time) => { const s = sites.find((x) => x.id === id); return (await model.at(s.lat, s.lon, time)).profile ?? null; }, source: () => ({ site: q.get('panel'), live: true }),
+    profile: async (id, time) => { const s = sites.find((x) => x.id === id); return (await model.at(s.lat, s.lon, time)).profile ?? null; },
+    area: async (id, time, km, wanted) => { const s = sites.find((x) => x.id === id); return model.area(s.lat, s.lon, time, km, wanted); }, source: () => ({ site: q.get('panel'), live: true }),
     decode: async (bytes) => splitRecords(bytes).records.map((r) => (r.compressed ? bunzip2(r.data.slice()) : r.data.slice())) }).refresh();
   await new Promise(() => {});
 }

@@ -192,6 +192,19 @@ dialog input[type="number"] { width: 80px; }
 #rpg .log td { padding: 1px 4px; border-bottom: 1px solid #0004; vertical-align: top; }
 #rpg .line[data-view] { cursor: pointer; }
 #rpg .sub.environ .top { flex-wrap: wrap; gap: 6px; }
+#rpg .menu { display: flex; flex-direction: column; gap: 5px; max-width: 260px; }
+#rpg .mdv { display: flex; gap: 6px; max-width: 520px; margin: 4px auto; }
+#rpg .mdv .map { flex: 1; min-width: 0; background: #000; }
+#rpg .mdv canvas { position: static; display: block; width: 100%; height: auto; aspect-ratio: 1; cursor: crosshair; } /* not a map layer */
+#rpg .mdv .scale { display: flex; flex-direction: column; width: 24px; font-size: 10px; font-weight: bold; text-align: center; }
+#rpg .mdv .scale i { flex: 1; border: solid #000; border-width: 0 1px; }
+#rpg .probe { margin: 0 auto 6px; }
+#rpg .probe th { text-align: right; padding: 0 4px; }
+#rpg .probe td { min-width: 70px; }
+#rpg .levels-mb { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3px; max-width: 520px; margin: 0 auto 6px; }
+#rpg .levels-mb button { padding: 4px 0; min-width: 0; }
+#rpg .levels-mb button.chosen { background: #fff; color: #000; }
+#rpg .mdv-switch p { margin: 4px 0; }
 #rpg .sub .press { cursor: pointer; }
 #rpg .editor { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 6px; }
 #rpg .switches th { text-align: right; padding-right: 6px; }

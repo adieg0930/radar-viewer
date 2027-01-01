@@ -22,6 +22,7 @@ import { gridValue } from './mrms/grid.js';
 import { measure, intensityOdds } from './tools/couplet.js';
 import { networksFor, latestAt, category } from './obs/metar.js';
 import { MetarFeed } from './obs/feed.js';
+import { within, bufferedBox } from './obs/buffer.js';
 import { drawStations } from './obs/plot.js';
 import { createScan } from './scan/ui.js';
 import { AlertFeed, GROUPS, covers, shapeIndex, productText, productPage } from './warn/feed.js';
@@ -494,14 +495,38 @@ let metarTimer, metarPick = null;
 const metarDrawn = []; // per panel: [{x, y, ob}]
 const METAR_MIN_ZOOM = 5;
 
+/**
+ * On Level 2, stations are limited to the radar's CWA and 100 miles around it.
+ * Null (no limit) otherwise: Level 3, an MRMS panel, or a radar in no CWA.
+ */
+function metarArea() {
+  const l2 = state.localFile ? state.localFile.level2 : state.source === 'l2';
+  return l2 && !visiblePanels().some((p) => mrmsOf(p.product)) ? litCwa ?? null : null;
+}
+let metarInside = { area: null, seen: new Map() }; // station -> inside, for one area
+function inMetarArea(area, ob) {
+  if (metarInside.area !== area) metarInside = { area, seen: new Map() };
+  let inside = metarInside.seen.get(ob.station);
+  if (inside === undefined) metarInside.seen.set(ob.station, inside = within(area, ob.lon, ob.lat));
+  return inside;
+}
+
 /** Which states and what span of time the screen needs. */
 function metarNeed() {
   const rect = panelRects()[0];
   const a = unproject(rect, rect.x, rect.y), b = unproject(rect, rect.x + rect.w, rect.y + rect.h);
   const times = state.localFile ? [lightningTime()] : [...state.frames.map((f) => f.time), lightningTime()];
-  const box = [a.lon, b.lat, b.lon, a.lat], pad = 1.5; // degrees, so a small pan needs no new request
+  let box = [a.lon, b.lat, b.lon, a.lat];
+  const pad = 1.5; // degrees, so a small pan needs no new request
+  let around = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad];
+  const area = metarArea();
+  if (area) {
+    // only what is both on screen and near the CWA; ask for all of the latter at once
+    around = bufferedBox(area);
+    box = [Math.max(box[0], around[0]), Math.max(box[1], around[1]), Math.min(box[2], around[2]), Math.min(box[3], around[3])];
+  }
   return {
-    nets: networksFor(box), fetchNets: networksFor([box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad]),
+    nets: box[0] <= box[2] && box[1] <= box[3] ? networksFor(box) : [], fetchNets: networksFor(around),
     from: Math.min(...times) - 75 * 60000, to: Math.max(...times),
   };
 }
@@ -516,10 +541,15 @@ async function updateMetar() {
   if (!state.metar || state.view.zoom < METAR_MIN_ZOOM) return;
   const wait = await metarFeed.update(metarNeed(), state.live);
   // the view may have moved on while the request was out
-  queueMetar(wait ?? (metarFeed.covers(metarNeed()) ? 60000 : 700));
+  const need = metarNeed();
+  queueMetar(wait ?? (!need.nets.length || metarFeed.covers(need) ? 60000 : 700));
 }
 
-const metarNow = () => (state.view.zoom < METAR_MIN_ZOOM ? [] : latestAt(metarFeed.obs, lightningTime()));
+function metarNow() {
+  if (state.view.zoom < METAR_MIN_ZOOM) return [];
+  const obs = latestAt(metarFeed.obs, lightningTime()), area = metarArea();
+  return area ? obs.filter((o) => inMetarArea(area, o)) : obs;
+}
 
 // ---------------------------------------------------------------- wind profile window
 const vwp = new VwpWindow({
@@ -934,7 +964,8 @@ async function updateLightning() {
 function metarChip() {
   const b = document.createElement('button');
   const { obs, busy, error } = metarFeed;
-  const count = `${metarNow().length} stations`;
+  const area = metarArea();
+  const count = `${metarNow().length} stations${area ? ` · ${area.wfo} +100 mi` : ''}`;
   const shown = state.view.zoom < METAR_MIN_ZOOM ? 'zoom in' : busy && !obs.length ? 'loading…'
     : error ? `${obs.length ? `${count} · ` : ''}${error === 'busy' ? 'server busy, retrying' : 'unavailable'}` : count;
   b.textContent = `METAR · ${shown}`;
@@ -1834,6 +1865,8 @@ function wireUi() {
     stop(); state.localFile = null; state.source = e.target.value; store.set('source', state.source);
     for (const p of state.panels) { p.product = mapProduct(p.product); p.field = null; p.note = ''; }
     state.cut = -1; syncProductUi(); syncTiltUi(); loadTimeline();
+    // which stations show depends on the level, data or no data
+    syncLegend(); queueMetar();
   };
   $('live').onclick = () => { stop(); state.localFile = null; setLive(true); loadTimeline(); };
   $('btnRapid').classList.toggle('on', state.rapid);

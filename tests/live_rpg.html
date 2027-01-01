@@ -6,7 +6,6 @@ import { newestVolume, volumeChunks, prevVolume } from '../js/data/chunks.js';
 import { fetchObject } from '../js/data/s3.js';
 import { splitRecords } from '../js/decode/level2.js';
 import { bunzip2 } from '../js/decode/bzip2.js';
-import { readRpg } from '../js/decode/rpg.js';
 const q = new URLSearchParams(location.search);
 // ?panel=KXXX shows the real status panel fed by that radar's live data
 if (q.get('panel')) {
@@ -24,6 +23,9 @@ if (q.get('panel')) {
     decode: async (bytes) => splitRecords(bytes).records.map((r) => (r.compressed ? bunzip2(r.data.slice()) : r.data.slice())) }).refresh();
   await new Promise(() => {});
 }
+// loaded only now, so the panel above gets the copies it has just refreshed
+await fetch('../js/decode/rpg.js', { cache: 'no-cache' });
+const { readRpg } = await import('../js/decode/rpg.js');
 const sites = (q.get('sites') || 'KPAH').split(','), back = Number(q.get('back') || 0);
 const say = (s) => document.body.append(s + '\n');
 const read = async (c, into) => readRpg(splitRecords(await fetchObject('chunks', c.key)).records

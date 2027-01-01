@@ -5,11 +5,13 @@ import { metarUrl, parseCsv } from './metar.js';
 export const MIN_GAP = 5000; // between any two requests
 export const REFRESH = 5 * 60000; // live data is asked for again after this
 const RETRY = 60000, RETRY_MAX = 10 * 60000;
+export const PER_REQUEST = 10; // the service refuses (422) more networks than this in one request
+const BETWEEN = 1100; // and it does not like requests back to back
 export const TIMEOUT = 30000; // a request that never answers must not block the ones after it
 
 export class MetarFeed {
-  constructor({ onChange = () => {}, request = (url) => fetch(url), now = () => Date.now(), timeout = TIMEOUT } = {}) {
-    Object.assign(this, { onChange, request, now, timeout });
+  constructor({ onChange = () => {}, request = (url) => fetch(url), now = () => Date.now(), timeout = TIMEOUT, between = BETWEEN } = {}) {
+    Object.assign(this, { onChange, request, now, timeout, between });
     this.detail = ''; // what the last failure said
     this.obs = [];
     this.have = { nets: [], from: 0, to: 0, at: 0 };
@@ -40,6 +42,16 @@ export class MetarFeed {
     } finally { clearTimeout(timer); }
   }
 
+  // as many requests as the networks need, one after another
+  async askAll(nets, from, to) {
+    const out = [];
+    for (let i = 0; i < nets.length; i += PER_REQUEST) {
+      if (i) await new Promise((done) => setTimeout(done, this.between));
+      for (const ob of await this.ask(metarUrl(nets.slice(i, i + PER_REQUEST), from, to))) out.push(ob);
+    }
+    return out;
+  }
+
   covers({ nets, from, to }) {
     return nets.every((n) => this.have.nets.includes(n)) && from >= this.have.from && to <= this.have.to;
   }
@@ -60,7 +72,7 @@ export class MetarFeed {
     this.onChange();
     let again = null;
     try {
-      this.obs = await this.ask(metarUrl(req.nets, req.from, req.to));
+      this.obs = await this.askAll(req.nets, req.from, req.to);
       this.have = req;
       this.error = null;
       this.detail = '';

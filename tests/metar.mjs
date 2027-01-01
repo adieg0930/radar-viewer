@@ -39,3 +39,19 @@ console.log('metar: OK');
   if (calls !== 2 || feed.error || feed.detail) throw new Error('retry did not ask again');
   console.log('hung request and retry: OK');
 }
+
+// the service takes ten networks a request, so more are asked for in batches
+{
+  const { MetarFeed, PER_REQUEST } = await import('../js/obs/feed.js');
+  const sizes = [];
+  const feed = new MetarFeed({ between: 0, request: async (url) => {
+    const nets = new URL(url).searchParams.getAll('network');
+    sizes.push(nets.length);
+    if (nets.length > PER_REQUEST) return { ok: false, status: 422 };
+    return { ok: true, text: async () => `station,valid,lon,lat\n${nets.map((n) => `${n.slice(0, 2)}1,2027-01-01 21:00,-85,36`).join('\n')}` };
+  } });
+  const nets = Array.from({ length: 29 }, (_, i) => `${String.fromCharCode(65 + Math.floor(i / 26))}${String.fromCharCode(65 + (i % 26))}_ASOS`);
+  await feed.update({ nets, from: 0, to: 1000 }, false);
+  if (feed.error || sizes.join() !== '10,10,9' || feed.obs.length !== 29) throw new Error(`batches wrong: ${sizes} ${feed.obs.length} ${feed.detail}`);
+  console.log('batches: OK');
+}

@@ -6,7 +6,8 @@
 <script type="module">
   // Asks for METARs the way the viewer does on Level 2 (?site=KPAH) and counts what survives each step.
   const fresh = `?t=${Date.now()}`;
-  const { networksFor, metarUrl, parseCsv, latestAt } = await import(`../js/obs/metar.js${fresh}`);
+  const { networksFor, latestAt } = await import(`../js/obs/metar.js${fresh}`);
+  const { MetarFeed } = await import(`../js/obs/feed.js${fresh}`);
   const { within, bufferedBox } = await import(`../js/obs/buffer.js${fresh}`);
   const { covers } = await import(`../js/warn/feed.js`);
   const json = async (n) => (await fetch(`../data/${n}`, { cache: 'no-cache' })).json();
@@ -21,14 +22,13 @@
     const nets = networksFor(bufferedBox(area));
     show(`${id}: CWA ${area.wfo}, states ${nets.map((n) => n.slice(0, 2)).join(' ')}`);
     const started = Date.now();
-    const res = await fetch(metarUrl(nets, Date.now() - 75 * 60000, Date.now() + 10 * 60000));
-    const text = await res.text();
-    show(`HTTP ${res.status} in ${((Date.now() - started) / 1000).toFixed(1)} s`);
-    if (!res.ok) show(text.slice(0, 200));
-    else {
-      const now = latestAt(parseCsv(text), Date.now());
-      show(`stations: ${now.length}, inside +100 mi: ${now.filter((o) => within(area, o.lon, o.lat)).length}`);
-    }
+    // the viewer's own loader; ?all=1 asks for every state, as a zoomed-out view does
+    const feed = new MetarFeed();
+    const ask = new URLSearchParams(location.search).has('all') ? networksFor([-180, 13, 180, 72]) : nets;
+    await feed.update({ nets: ask, from: Date.now() - 75 * 60000, to: Date.now() }, true);
+    show(`${ask.length} states in ${((Date.now() - started) / 1000).toFixed(1)} s: ${feed.error ? `${feed.error}, ${feed.detail}` : 'OK'}`);
+    const now = latestAt(feed.obs, Date.now());
+    show(`stations: ${now.length}, inside +100 mi: ${now.filter((o) => within(area, o.lon, o.lat)).length}`);
   } catch (e) { show(`failed: ${e.message}`); }
   show('done');
 </script>

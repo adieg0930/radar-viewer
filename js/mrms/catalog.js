@@ -106,11 +106,11 @@ for (const [pass, late] of [[1, '1 hr'], [2, '2 hr']]) {
 const flash = (folder, name, short, table, unit, every, floor, digits) => add(`FLASH_${folder}_00.00`, name, short, table, unit, floor, every, { digits });
 section('FLASH: rainfall return period');
 for (const [k, label] of [['30M', '30 min'], ['01H', '1 hr'], ['03H', '3 hr'], ['06H', '6 hr'], ['12H', '12 hr'], ['24H', '24 hr'], ['MAX', 'maximum']]) {
-  flash(`QPE_ARI${k}`, `Return period, ${label}`, `ARI ${label}`, 'MARI', 'yr', 2, -900, 0);
+  flash(`QPE_ARI${k}`, `Return period, ${label}`, `ARI ${label}`, 'MARI', 'yr', 2, -900, 1);
 }
-section('FLASH: rainfall vs flash flood guidance');
+section('FLASH: QPE-to-FFG ratio');
 for (const [k, label] of [['01H', '1 hr'], ['03H', '3 hr'], ['06H', '6 hr'], ['MAX', 'maximum']]) {
-  flash(`QPE_FFG${k}`, `Percent of guidance, ${label}`, `FFG ${label}`, 'MFFG', '%', 2, -900, 0);
+  flash(`QPE_FFG${k}`, `QPE-to-FFG ratio, ${label}`, `FFG ${label}`, 'MFFG', 'ratio', 2, -900, 2);
 }
 for (const [model, label] of [['CREST', 'CREST'], ['SAC', 'SAC-SMA'], ['HP', 'hydrophobic']]) {
   section(`FLASH: ${label} model`);

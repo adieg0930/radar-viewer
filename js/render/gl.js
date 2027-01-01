@@ -6,6 +6,21 @@ import { LUT_SIZE } from '../color/pal.js';
 const QUAD_VS = `#version 300 es
 void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.0-1.0,0,1); }`;
 
+const POSITION = `uniform float uBreaks[32];
+uniform int uBreakCount, uBlocks;
+// where a value falls along the colour lookup; tables with even steps look up their step
+float position(float v){
+  if (uBlocks == 0) return (v - uMin)/(uMax-uMin);
+  v += abs(v)*1e-6;
+  if (v < uBreaks[0]) return -1.0;
+  int k = 0;
+  while (k + 1 < uBlocks && uBreaks[k+1] <= v) k++;
+  float f = k + 1 < uBreakCount ? (v - uBreaks[k])/(uBreaks[k+1] - uBreaks[k]) : 0.5;
+  float edge = float(uBlocks)/${LUT_SIZE}.0;   // stay inside the step
+  return (float(k) + clamp(f, edge, 1.0 - edge))/float(uBlocks);
+}
+`;
+
 const RADAR_FS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D uData, uAz, uLut;
@@ -14,7 +29,7 @@ uniform float uScale, uLat, uFirst, uGate, uElev, uFactor, uShift, uMin, uMax;
 uniform int uGates, uRays, uSmooth;
 uniform vec4 uRf;
 out vec4 color;
-const float PI = 3.14159265358979;
+${POSITION}const float PI = 3.14159265358979;
 float sample_(int g, int r){ return texelFetch(uData, ivec2(g, r), 0).r; }
 void main(){
   vec2 px = gl_FragCoord.xy - uOrigin - uSize*0.5;
@@ -52,7 +67,7 @@ void main(){
     t = sample_(g2, r2); if (t > -8000.0) { sum += t*fg*fr; w += fg*fr; }
     if (w > 0.0) v = sum/w;
   }
-  float x = (v*uFactor + uShift - uMin)/(uMax-uMin);
+  float x = position(v*uFactor + uShift);
   if (x < 0.0) discard;
   color = texelFetch(uLut, ivec2(min(int(x*${LUT_SIZE}.0), ${LUT_SIZE - 1}), 0), 0);
   if (color.a == 0.0) discard;
@@ -67,7 +82,7 @@ uniform vec2 uOrigin, uSize, uCell, uDeg;
 uniform float uScale, uCy, uR, uE, uD, uFloor, uFactor, uShift, uMin, uMax;
 uniform int uLod, uSmooth;
 out vec4 color;
-const float PI = 3.14159265358979;
+${POSITION}const float PI = 3.14159265358979;
 float value(ivec2 c){
   ivec2 n = textureSize(uData, uLod);
   return (uR + float(texelFetch(uData, clamp(c >> uLod, ivec2(0), n-1), uLod).r)*uE)*uD;
@@ -93,7 +108,7 @@ void main(){
     }
     if (w > 0.0) v = sum/w;
   }
-  float x = (v*uFactor + uShift - uMin)/(uMax-uMin);
+  float x = position(v*uFactor + uShift);
   if (x < 0.0) discard;
   color = texelFetch(uLut, ivec2(min(int(x*${LUT_SIZE}.0), ${LUT_SIZE - 1}), 0), 0);
   if (color.a == 0.0) discard;
@@ -222,6 +237,16 @@ export class GLMap {
     return t;
   }
 
+  /** The part of a colour table the shader needs to place a value. */
+  scaleUniforms(u, colors) {
+    const gl = this.gl;
+    gl.uniform1f(u.uMin, colors.min);
+    gl.uniform1f(u.uMax, colors.max);
+    gl.uniform1i(u.uBlocks, colors.blocks ?? 0);
+    gl.uniform1i(u.uBreakCount, colors.breaks?.length ?? 0);
+    if (colors.breaks) gl.uniform1fv(u['uBreaks[0]'], colors.breaks);
+  }
+
   colorTexture(entry) {
     if (!entry.tex) entry.tex = this.texture(2, this.gl.RGBA8, LUT_SIZE, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, entry.lut);
     return entry.tex;
@@ -258,8 +283,7 @@ export class GLMap {
     gl.uniform1f(u.uFloor, field.floor);
     gl.uniform1f(u.uFactor, colors.factor);
     gl.uniform1f(u.uShift, colors.offset);
-    gl.uniform1f(u.uMin, colors.min);
-    gl.uniform1f(u.uMax, colors.max);
+    this.scaleUniforms(u, colors);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
@@ -292,8 +316,7 @@ export class GLMap {
       gl.uniform1f(u.uElev, (field.elev * Math.PI) / 180);
       gl.uniform1f(u.uFactor, colors.factor);
       gl.uniform1f(u.uShift, colors.offset);
-      gl.uniform1f(u.uMin, colors.min);
-      gl.uniform1f(u.uMax, colors.max);
+      this.scaleUniforms(u, colors);
       gl.uniform1i(u.uGates, field.ngates);
       gl.uniform1i(u.uRays, field.nrays);
       gl.uniform1i(u.uSmooth, smooth && colors.kind !== 'HC' ? 1 : 0);

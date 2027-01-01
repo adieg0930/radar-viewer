@@ -11,7 +11,7 @@ import { zFields, zMoment } from './data/ztime.js';
 import { L2_PRODUCTS, L3_PRODUCTS, L3_TILTS } from './products/registry.js';
 import { heightGrid, surfaceHeight } from './products/isotherm.js';
 import { azimuthLookup, beamHeight, isValid, RF } from './products/field.js';
-import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
+import { parsePal, parseCmap, buildLut, unitFactor, lutPosition } from './color/pal.js';
 import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/layers.js';
 import { Hrrr } from './env/hrrr.js';
 import { fetchProfile, hasProfile, profileKey, atHeight, levelOf, donavon } from './env/profile.js';
@@ -420,7 +420,8 @@ function gridEmpty(f) {
   let most = 0;
   for (const x of top) if (x > most) most = x;
   const v = (f.r + most * f.e) * f.d, c = colorsFor(f.table);
-  return v <= f.floor || v * c.factor + c.offset < c.min;
+  const at = v <= f.floor ? -1 : lutPosition(c, v * c.factor + c.offset);
+  return at < 0 || c.lut[Math.min(2047, Math.floor(at * 2048)) * 4 + 3] === 0;
 }
 
 async function fieldFor(panel, frame) {
@@ -1146,21 +1147,50 @@ function drawRings(rect, panel) {
 const UNIT = { REF: 'dBZ', VEL: 'kt', SRV: 'kt', SW: 'kt', ZDR: 'dB', RHO: '', PHI: '°', KDP: '°/km', ROT: '×10⁻³/s', NROT: '', DIV: '×10⁻³/s', TDS: 'CC', ZDRC: 'kft', GUST: 'kt', HC: '', EET: 'kft', VIL: 'kg/m²', PRECIP: 'in' };
 const unitLabel = (c) => (['RHO', 'TDS', 'HC', 'MFLAG', 'MID', 'MQI'].includes(c.kind) ? '' : c.table.units || UNIT[c.kind] || '');
 
+/** The legend of a table with even steps: labels on the step edges, on two rows when they are close. */
+function evenScale(colors, x0, y0, bw) {
+  ctx.font = '10px system-ui, sans-serif';
+  const unit = unitLabel(colors);
+  const room = unit ? ctx.measureText(unit).width + 8 : 0;
+  const { breaks, blocks } = colors, cw = (bw - room) / blocks;
+  const labels = breaks.map((v, i) => {
+    const s = v >= 1000 ? `${v / 1000}k` : String(v), w = ctx.measureText(s).width;
+    // centred on its edge, kept inside the scale
+    return { s, w, x: Math.max(x0, Math.min(x0 + bw - room - w, x0 + i * cw - w / 2)) };
+  });
+  const tall = labels.some((l, i) => i && l.x < labels[i - 1].x + labels[i - 1].w + 3);
+  return {
+    tall,
+    draw(lut) {
+      for (let i = 0; i < bw - room; i++) {
+        const k = Math.min(2047, Math.floor((i / (bw - room)) * 2048)) * 4;
+        ctx.fillStyle = `rgba(${lut[k]},${lut[k + 1]},${lut[k + 2]},${lut[k + 3] / 255})`;
+        ctx.fillRect(x0 + i, y0, 1.5, 9);
+      }
+      labels.forEach((l, i) => text(l.s, l.x, y0 + (tall && i % 2 ? 29 : 19), '#fff', 'left'));
+      if (unit) text(unit, x0 + bw, y0 + 19, '#aaa', 'right');
+    },
+  };
+}
+
 function drawLegend(rect, panel, colors) {
   const f = panel.field;
   if (colors) {
     const bw = Math.min(360, rect.w - 20), x0 = rect.x + (rect.w - bw) / 2, y0 = rect.y + 4;
     const lut = colors.lut;
-    ctx.fillStyle = '#000'; ctx.fillRect(x0 - 2, y0 - 2, bw + 4, 24);
+    const even = colors.blocks ? evenScale(colors, x0, y0, bw) : null;
+    ctx.fillStyle = '#000'; ctx.fillRect(x0 - 2, y0 - 2, bw + 4, even?.tall ? 34 : 24);
     // MRMS scales with uneven steps get one equal block a step
     const blocks = colors.kind.startsWith('M') && colors.table.stops.every((s) => s.solid);
-    for (let i = 0; i < (colors.kind === 'HC' || blocks ? 0 : bw); i++) {
+    for (let i = 0; i < (colors.kind === 'HC' || blocks || even ? 0 : bw); i++) {
       const k = Math.min(2047, Math.floor((i / bw) * 2048)) * 4;
       ctx.fillStyle = `rgba(${lut[k]},${lut[k + 1]},${lut[k + 2]},${lut[k + 3] / 255})`;
       ctx.fillRect(x0 + i, y0, 1.5, 9);
     }
     ctx.font = '10px system-ui, sans-serif';
-    if (colors.kind === 'HC') {
+    if (even) {
+      even.draw(lut);
+    } else if (colors.kind === 'HC') {
       const classes = Object.entries(HC_CODES);
       classes.forEach(([value, abbr], i) => {
         const k = Math.max(0, Math.min(2047, Math.floor(((+value + 0.5 - colors.min) / (colors.max - colors.min)) * 2048))) * 4;
@@ -1711,7 +1741,7 @@ function wireUi() {
   const tableNames = { REF: 'REF (Z)', RHO: 'CC', MMESH: 'MRMS hail size', MQPE: 'MRMS rainfall', MRATE: 'MRMS rain rate', MPROB: 'MRMS probability',
     MSHI: 'MRMS severe hail index', MTRACK: 'MRMS rotation tracks', MTOP: 'MRMS echo top', MVILD: 'MRMS VIL density', MTHICK: 'MRMS height above 0/−20 °C',
     MHGT: 'MRMS height', MCG: 'MRMS CG density', MJUMP: 'MRMS lightning jump', MFLAG: 'MRMS precip type', MID: 'MRMS rate method',
-    MARI: 'MRMS return period', MFFG: 'MRMS % of guidance', MUNITQ: 'MRMS unit streamflow', MFLOW: 'MRMS streamflow', MSOIL: 'MRMS soil saturation',
+    MARI: 'MRMS return period', MFFG: 'MRMS QPE-to-FFG ratio', MUNITQ: 'MRMS unit streamflow', MFLOW: 'MRMS streamflow', MSOIL: 'MRMS soil saturation',
     MQI: 'MRMS quality', MTEMP: 'MRMS temperature °C', MTEMPF: 'MRMS temperature °F' };
   $('ctKind').replaceChildren(...Object.keys(DEFAULT_TABLES).map((k) => new Option(tableNames[k] ?? k, k)));
   $('btnColors').onclick = () => {

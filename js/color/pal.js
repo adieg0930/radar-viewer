@@ -2,7 +2,7 @@
 const rgb = (a, i) => [a[i], a[i + 1], a[i + 2]];
 
 export function parsePal(text) {
-  const t = { stops: [], units: '', scale: null, offset: 0, rf: [119, 0, 125, 255], nd: null };
+  const t = { stops: [], units: '', scale: null, even: false, end: null, offset: 0, rf: [119, 0, 125, 255], nd: null };
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/;.*$/, '').trim();
     const m = /^([A-Za-z0-9]+)\s*:\s*(.*)$/.exec(line);
@@ -11,6 +11,8 @@ export function parsePal(text) {
     if (key === 'units') { t.units = m[2].trim(); continue; }
     const n = m[2].split(/[\s,]+/).filter(Boolean).map(Number);
     if (key === 'scale') t.scale = n[0];
+    else if (key === 'even') t.even = n[0] === 1;
+    else if (key === 'end') t.end = Number.isFinite(n[0]) ? n[0] : null;
     else if (key === 'offset') t.offset = n[0] || 0;
     else if (key === 'rf') t.rf = [...rgb(n, 0), n[3] ?? 255];
     else if (key === 'nd') t.nd = [...rgb(n, 0), n[3] ?? 255];
@@ -60,9 +62,39 @@ export function colorAt(table, v) {
 
 export const LUT_SIZE = 2048;
 
+const MAX_BREAKS = 32; // the size of the shaders' list
+
+/** Where value v falls along a lookup (0 to 1), or -1 below it. Same rule as the shaders. */
+export function lutPosition({ min, max, breaks, blocks }, v) {
+  if (!blocks) return v < min ? -1 : Math.min(1, (v - min) / (max - min));
+  v += Math.abs(v) * 1e-6;
+  if (v < breaks[0]) return -1;
+  let k = 0;
+  while (k + 1 < blocks && breaks[k + 1] <= v) k++;
+  const f = k + 1 < breaks.length ? (v - breaks[k]) / (breaks[k + 1] - breaks[k]) : 0.5;
+  // kept inside its own step, so a value right on an edge never picks the colour below it
+  const edge = blocks / LUT_SIZE;
+  return (k + Math.max(edge, Math.min(1 - edge, f))) / blocks;
+}
+
+/** An "Even: 1" table: every step gets the same width, so log-like scales keep their detail. */
+function buildEven(table) {
+  const s = table.stops, blocks = s.length;
+  const breaks = s.map((stop) => stop.v);
+  if (table.end !== null) breaks.push(table.end);
+  const lut = new Uint8Array(LUT_SIZE * 4);
+  for (let i = 0; i < LUT_SIZE; i++) {
+    const at = ((i + 0.5) / LUT_SIZE) * blocks, k = Math.floor(at);
+    const a = s[k], to = a.solid ? null : a.c2 || s[k + 1]?.c1;
+    lut.set(to ? a.c1.map((c, j) => Math.round(c + (to[j] - c) * (at - k))) : a.c1, i * 4);
+  }
+  return { lut, min: breaks[0], max: breaks[breaks.length - 1], breaks, blocks };
+}
+
 /** Bake a table into an RGBA lookup over [min, max] table units. */
 export function buildLut(table) {
   const s = table.stops;
+  if (table.even && s.length < MAX_BREAKS) return buildEven(table);
   const min = s[0].v;
   let max = table.max ?? s[s.length - 1].v;
   if (table.max === undefined) max += s.length > 1 ? (max - s[s.length - 2].v) * 0.25 : 1;

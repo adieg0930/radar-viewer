@@ -135,6 +135,10 @@ The CWA color marks the office whose area holds the radar on screen; the other o
 On MRMS grids, which belong to no one radar, every office gets the CWA color.
 **Options → Bottom-right menu** (on by default) shows or hides the stack of buttons in that corner.
 **Options → Radar info** (on by default) puts the VCP, gate and azimuth spacing and the scan's largest value top left.
+With the source on **Level 3**, the product menu ends with **VWP**, the radar's VAD wind profile in its own window:
+barbs by height for the last 1, 3 or 6 hours, colored by RMS as on the RPG product. Tap a barb for its time,
+height, direction and speed. The window follows the radar and time on screen.
+
 **Options → Cities** labels towns, more of them the further you zoom in. The larger ones come with the app
 (GeoNames); from zoom 7 every incorporated town and census designated place in view is added from the
 Census Bureau's TIGERweb service, with its 2020 population. Communities the Census does not list are not shown.

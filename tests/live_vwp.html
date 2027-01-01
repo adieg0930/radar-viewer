@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wind profile check</title>
+<pre id="out">reading…</pre>
+<script type="module">
+  // Loads the last three hours of a radar's wind profiles (?site=KPAH) the way the window does.
+  const fresh = `?t=${Date.now()}`;
+  const { VwpFeed } = await import(`../js/vwp/feed.js${fresh}`);
+  const { describeBarb } = await import(`../js/vwp/window.js${fresh}`);
+  const site = (new URLSearchParams(location.search).get('site') || 'KPAH').toUpperCase();
+  const out = document.getElementById('out');
+  try {
+    const { columns, alt } = await new VwpFeed().load(site, Date.now(), 3);
+    const last = columns.at(-1);
+    out.textContent = `${site}: ${columns.length} times ${columns.length ? `${new Date(columns[0].time).toISOString()} to ${new Date(last.time).toISOString()}` : ''}\n`
+      + `barbs: ${columns.reduce((n, c) => n + c.levels.length, 0)}\n${last ? last.levels.slice(0, 5).map((l) => describeBarb(last.time, l, alt)).join('\n') : ''}\ndone`;
+  } catch (e) { out.textContent = `failed: ${e.message}\ndone`; }
+</script>

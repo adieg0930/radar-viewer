@@ -324,3 +324,30 @@ dialog input[type="number"] { width: 80px; }
 #rpg .page th { text-align: left; font-weight: bold; padding: 2px 6px 2px 0; }
 #rpg .page td { width: 42%; background: #fff; border: 2px solid; border-color: #555 #eee #eee #555; padding: 0 5px; text-align: right; font-weight: bold; overflow-wrap: anywhere; }
 #rpg .page td.bad { background: #ffff55; }
+
+/* the wind profile window; barb colors are the product's RMS classes */
+#vwp { position: fixed; z-index: 4; display: flex; flex-direction: column; overflow: hidden; background: #000; border: 2px solid #777; border-radius: 5px; box-shadow: 0 8px 28px #000c; color: #ddd; }
+#vwp[hidden] { display: none; }
+#vwp > header { display: flex; align-items: center; gap: 6px; padding: 3px 4px; cursor: move; touch-action: none; -webkit-user-select: none; user-select: none; flex: none; }
+#vwpTitle { flex: 1; min-width: 0; font-weight: bold; font-size: 13px; }
+#vwpRead { flex: none; min-height: 2.6em; padding: 2px 6px; font: 12px/1.3 ui-monospace, monospace; border-bottom: 1px solid #333; }
+#vwpBody { flex: 1; min-height: 0; display: flex; align-items: flex-start; overflow-y: auto; overflow-x: hidden; }
+#vwpAxis { flex: none; }
+#vwpPlot { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; }
+#vwpPlot p { margin: 12px 6px; font-size: 13px; }
+#vwp svg { display: block; font: 11px system-ui, sans-serif; fill: #bbb; }
+#vwp .end { text-anchor: end; }
+#vwp .mid { text-anchor: middle; }
+#vwp .grid { stroke: #262a33; fill: none; }
+#vwp .barb { fill: none; stroke: currentColor; stroke-width: 1.4; }
+#vwp .flag { fill: currentColor; stroke: currentColor; }
+#vwp .dot { fill: currentColor; }
+#vwp .picked { fill: none; stroke: #fff; stroke-width: 1.5; }
+#vwp g { color: #ccc; }
+#vwp .rms1, #vwp .rms1 g { color: #38e04a; }
+#vwp .rms2, #vwp .rms2 g { color: #f2e53c; }
+#vwp .rms3, #vwp .rms3 g { color: #ff4a3d; }
+#vwp .rms4, #vwp .rms4 g { color: #3fd9ff; }
+#vwp .rms5, #vwp .rms5 g { color: #d77bff; }
+#vwp > footer { flex: none; display: flex; align-items: center; gap: 8px; padding: 2px 6px; font: 11px/1.6 system-ui, sans-serif; border-top: 1px solid #333; }
+#vwpGrip { flex: none; width: 24px; height: 22px; margin-left: auto; cursor: nwse-resize; touch-action: none; background: linear-gradient(135deg, transparent 46%, #999 46% 54%, transparent 54% 66%, #999 66% 74%, transparent 74%); }

@@ -44,6 +44,55 @@ export function parseVad(u8) {
   return { time, alt, levels };
 }
 
+/**
+ * The wind profile's own time-height picture: wind barbs for the last several
+ * volume scans (up to 11), placed by the product's time and height labels. A
+ * barb's color number (1 to 5) is its RMS class. Heights are ft above sea level.
+ */
+export function parseVwp(u8) {
+  const { buf, dv, code, time, alt } = open(u8);
+  if (code !== 48) throw new Error(`Not a VAD wind profile (product ${code})`);
+  const barbs = [], texts = [];
+  let p = dv.getUint32(PDB + 90) * 2; // symbology block
+  if (p) {
+    const layers = dv.getUint16(p + 8);
+    p += 10;
+    for (let n = 0; n < layers && p + 6 <= buf.length; n++) {
+      const end = Math.min(buf.length, p + 6 + dv.getUint32(p + 2));
+      p += 6;
+      while (p + 4 <= end) {
+        const packet = dv.getUint16(p), bytes = dv.getUint16(p + 2), at = p + 4;
+        if (packet === 4) {
+          barbs.push({ rms: dv.getInt16(at), x: dv.getInt16(at + 2), y: dv.getInt16(at + 4), dir: dv.getInt16(at + 6), kt: dv.getInt16(at + 8) });
+        } else if (packet === 8) {
+          texts.push({ x: dv.getInt16(at + 2), y: dv.getInt16(at + 4), text: String.fromCharCode(...buf.subarray(at + 6, at + bytes)) });
+        }
+        p = at + bytes;
+      }
+      p = end;
+    }
+  }
+  // times run along the bottom, heights (kft) down the left side
+  const foot = Math.max(...texts.map((t) => t.y));
+  const times = texts.filter((t) => t.y === foot && /^\d{4}$/.test(t.text)).sort((a, b) => a.x - b.x);
+  const first = Math.min(...times.map((t) => t.x));
+  const heights = texts.filter((t) => t.x < first && t.y < foot && /^ *\d{1,2}$/.test(t.text));
+  const columns = times.map(({ x, text }) => {
+    const day = new Date(time);
+    let at = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), +text.slice(0, 2), +text.slice(2));
+    if (at > time + 5 * 60000) at -= 86400000; // before midnight
+    return { x, time: at, levels: [] };
+  });
+  for (const b of barbs) {
+    const column = columns.findLast((c) => c.x <= b.x);
+    let row = null;
+    for (const h of heights) if (!row || Math.abs(h.y - b.y) < Math.abs(row.y - b.y)) row = h;
+    if (column && row) column.levels.push({ ft: +row.text * 1000, dir: b.dir, kt: b.kt, rms: b.rms });
+  }
+  for (const c of columns) { delete c.x; c.levels.sort((a, b) => a.ft - b.ft); }
+  return { time, alt, columns };
+}
+
 /** Whether the hour's rain array (170, DAA) holds any: its null-product flag is zero. */
 export function parseAccum(u8) {
   const { dv, code, time } = open(u8);

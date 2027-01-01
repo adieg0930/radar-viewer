@@ -71,6 +71,15 @@
   <p class="hint">They follow the time on screen. Solid lines are warning polygons; shaded outlines are county or zone products. Tap inside one for details. Data: Iowa Environmental Mesonet; for decisions that matter, check weather.gov.</p>
 </aside>
 
+<section id="vwp" aria-label="VAD wind profile" hidden>
+  <header><span id="vwpTitle">VWP</span>
+    <select id="vwpHours" title="Hours shown" aria-label="Hours shown"><option value="1">1 h</option><option value="3">3 h</option><option value="6">6 h</option></select>
+    <select id="vwpTop" title="Top of the profile" aria-label="Top height"><option value="10">to 10 kft</option><option value="20">to 20 kft</option><option value="30">to 30 kft</option><option value="50">to 50 kft</option></select>
+    <button id="vwpClose" title="Close">✕</button></header>
+  <div id="vwpRead" role="status"></div>
+  <div id="vwpBody"><div id="vwpAxis"></div><div id="vwpPlot"></div></div>
+  <footer><span>RMS kt</span><b class="rms1">0–4</b><b class="rms2">4–8</b><b class="rms3">8–12</b><b class="rms4">12–16</b><b class="rms5">16+</b><span id="vwpGrip" title="Drag to resize"></span></footer>
+</section>
 <aside id="rpg" hidden>
   <header><h3><span>RPG Control/Status </span><small>read only</small></h3><button id="rpgClose" title="Close">✕</button></header>
   <div id="rpgBody"></div>
@@ -216,6 +225,8 @@
       'js/melting/feed.js',
       'js/melting/layer.js',
       'js/towns/census.js',
+      'js/vwp/feed.js',
+      'js/vwp/window.js',
       'js/worker.js',
     ];
     const sheet = document.querySelector('link[rel="stylesheet"]');

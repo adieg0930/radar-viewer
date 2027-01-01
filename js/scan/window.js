@@ -9,10 +9,10 @@ export function clampBox(box, view) {
 }
 
 /** Where a new window goes: low on the left, leaving most of the map clear. */
-export function startBox(view) {
+export function startBox(view, share = 0.38) {
   const narrow = view.w <= 700;
   const w = narrow ? view.w - 8 : Math.min(760, view.w - 16);
-  const h = Math.round(view.h * 0.38); // a storm centered on the map stays above it
+  const h = Math.round(view.h * share); // at the usual share a storm centered on the map stays above it
   return clampBox({ x: narrow ? 4 : 8, y: view.h - h - (narrow ? 4 : 8), w, h }, view);
 }
 
@@ -20,7 +20,7 @@ export function startBox(view) {
  * `handle` moves the window, `grip` sizes it. Returns {place, fit, toggleSize}.
  * Until a width is chosen with the grip, the window takes the width given to fit().
  */
-export function floating(root, handle, grip, key) {
+export function floating(root, handle, grip, key, share) {
   const view = () => ({ w: window.innerWidth, h: window.innerHeight });
   let box = null;
   try {
@@ -32,7 +32,7 @@ export function floating(root, handle, grip, key) {
 
   // the saved box is kept as chosen; only what is shown is squeezed to the screen
   function place() {
-    box ??= startBox(view());
+    box ??= startBox(view(), share);
     const b = clampBox(box.sized || !wanted ? box : { ...box, w: wanted }, view());
     Object.assign(root.style, { left: `${b.x}px`, top: `${b.y}px`, width: `${b.w}px`, height: `${b.h}px` });
     return b;

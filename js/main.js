@@ -30,6 +30,8 @@ import { ProbSevereFeed, MAX_AGE as PS_MAX_AGE } from './probsevere/feed.js';
 import { drawProbSevere, probColor } from './probsevere/layer.js';
 import { MeltingFeed } from './melting/feed.js';
 import { CensusTowns } from './towns/census.js';
+import { VwpFeed } from './vwp/feed.js';
+import { VwpWindow } from './vwp/window.js';
 import { drawMelting } from './melting/layer.js';
 
 const $ = (id) => document.getElementById(id);
@@ -518,6 +520,12 @@ async function updateMetar() {
 }
 
 const metarNow = () => (state.view.zoom < METAR_MIN_ZOOM ? [] : latestAt(metarFeed.obs, lightningTime()));
+
+// ---------------------------------------------------------------- wind profile window
+const vwp = new VwpWindow({
+  root: $('vwp'), feed: new VwpFeed(),
+  context: () => ({ site: state.site, live: state.live, time: state.live ? Date.now() : lightningTime() }),
+});
 
 // ---------------------------------------------------------------- warnings and CWAs
 let cwas = []; // [{wfo, name, rings, box}]
@@ -1184,6 +1192,7 @@ function render() {
     }
   });
   syncCouplet();
+  vwp.follow();
   syncMetarText();
 }
 
@@ -1592,7 +1601,9 @@ function syncProductUi() {
   const mrms = mrmsOf(active);
   const radar = $('product');
   radar.replaceChildren(...(mrms ? [new Option('Radar…', '')] : []),
-    ...productList().map((p) => new Option(`${p.label ?? p.id} · ${p.name}`, p.id)));
+    ...productList().map((p) => new Option(`${p.label ?? p.id} · ${p.name}`, p.id)),
+    // Level III also has the wind profile, which opens in its own window
+    ...(state.source === 'l3' && !state.localFile ? [new Option('VWP · Wind profile (window)', 'window:vwp')] : []));
   radar.value = mrms ? '' : active;
   radar.classList.toggle('on', !mrms);
   const menu = $('mrms');
@@ -1853,7 +1864,10 @@ function wireUi() {
     if (state.source === 'l3' && !state.localFile) loadTimeline(true); else show();
   };
   $('tilt').onchange = (e) => chooseTilt(+e.target.value);
-  $('product').onchange = (e) => { if (e.target.value) setProduct(e.target.value); e.target.blur(); };
+  $('product').onchange = (e) => {
+    if (e.target.value === 'window:vwp') { vwp.open(); syncProductUi(); } else if (e.target.value) setProduct(e.target.value);
+    e.target.blur();
+  };
   $('mrms').onchange = (e) => {
     const panel = state.panels[state.active];
     setProduct(e.target.value || mapProduct(panel.radar));

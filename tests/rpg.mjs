@@ -1,5 +1,5 @@
 // Radar status messages, alarm decoding and following the chunk feed.
-import { Sweep, filterAlarms, render, cutTag } from '../js/rpg/panel.js';
+import { Sweep, filterAlarms, render, cutTag, lastAlarm } from '../js/rpg/panel.js';
 import { temperatureHeights, barb } from '../js/rpg/envdata.js';
 import { MB, groundLevel, colorIndex, offset, sample, probeAt } from '../js/rpg/misc.js';
 import { parseAlarmHistory } from '../js/rpg/extras.js';
@@ -240,4 +240,18 @@ const viewer = render(radarSays, 'modeldata', { mdv: { level: 925, field: 'T', r
 assert.match(viewer, /Temperature Level: 925 mb · Valid Date\/Time: 12\/31\/2026 18:00:00 · Fcst Hour: 00/);
 assert.doesNotMatch(viewer, /NaN|undefined/);
 assert.match(render(radarSays, 'modeldata', { mdv: { level: 925, grid: { data: null } } }).main, /No HRRR analysis/);
+// the Alarms line: the newest message from any source, cleared or not
+{
+  const at = Date.UTC(2026, 11, 31, 23);
+  const quiet = { alarms: [] };
+  const extra = {
+    log: { data: { lines: [{ time: at, type: 'RDA MAM ALARM', text: 'RDA ALARM ACTIVATED: NOISE DEGRADED' }, { time: at + 1, type: 'RPG INFO', text: 'x' }] } },
+    history: { data: [{ time: at - 1000, status: 'cleared', text: 'OLD ONE' }] },
+  };
+  assert.deepEqual(lastAlarm(quiet, extra, true), { time: at, cleared: false, text: 'NOISE DEGRADED', tone: 'orange' });
+  extra.history.data[0].time = at + 5000;
+  assert.deepEqual(lastAlarm(quiet, extra, true), { time: at + 5000, cleared: true, text: 'OLD ONE', tone: 'ok' });
+  assert.equal(lastAlarm(quiet, extra, false), null);
+}
+
 console.log('rpg: ok');

@@ -229,6 +229,29 @@ function drawing(report, { site, live, sweep, extra }) {
 }
 
 /** The message lines along the bottom of the window. */
+// how the status log's alarm lines name their level
+const LOGGED = [[/INOP/, 'bad'], [/MAM/, 'orange'], [/MAR|MR /, 'warn'], [/SEC/, 'na']];
+
+/**
+ * The newest RDA alarm message there is, cleared or not: one heard while
+ * watching, one in the RPG's status log, or one in the weather service's history.
+ */
+export function lastAlarm(report, extra, live) {
+  const heard = report.alarms[0];
+  const all = heard ? [{ time: heard.time, cleared: heard.cleared, text: heard.text, tone: alarmTone(heard) }] : [];
+  if (live) {
+    const line = (extra?.log?.data?.lines ?? []).findLast((l) => /^RDA ALARM (ACTIVATED|CLEARED):/.test(l.text));
+    if (line) {
+      const [, what, words] = /^RDA ALARM (ACTIVATED|CLEARED): *(.*)$/.exec(line.text);
+      const cleared = what === 'CLEARED';
+      all.push({ time: line.time, cleared, text: words, tone: cleared ? 'ok' : (LOGGED.find(([re]) => re.test(line.type))?.[1] ?? 'warn') });
+    }
+    const past = extra?.history?.data?.[0];
+    if (past) all.push({ time: past.time, cleared: past.status === 'cleared', text: past.text, tone: PAST[past.status] ?? 'warn' });
+  }
+  return all.sort((a, b) => b.time - a.time)[0] ?? null;
+}
+
 function messages(report, { live, extra }) {
   const s = report.status, radial = live ? report.radial : null;
   const at = radial?.time ?? s.time;
@@ -237,10 +260,12 @@ function messages(report, { live, extra }) {
     ? `Cut: ${radial.cut}${report.vcp ? `/${report.vcp.cuts.length}` : ''} (${radial.elev.toFixed(1)}° az ${Math.round(radial.az)}°) `
     : `${live ? 'Waiting for radials' : 'Archive volume'} `;
   const status = `${shortDate(at)} [${clock(at)}] >> ${where}VCP: ${s.vcp} ${extras}${radial ? ` · ${age(radial.time)}` : ''}`;
-  const last = report.alarms[0];
+  // an alarm the radar still flags outranks an older one that has cleared
+  const newest = lastAlarm(report, extra, live);
+  const last = newest && !(newest.cleared && s.summary.length) ? newest : null;
   const alarm = last ? `${shortDate(last.time)} [${clock(last.time)}] >> RDA ALARM ${last.cleared ? 'CLEARED' : 'ACTIVATED'}: ${last.text}`
     : s.summary.length ? `${shortDate(s.time)} [${clock(s.time)}] >> RDA ALARM GROUP ACTIVE: ${s.summary.join(', ').toUpperCase()}` : '';
-  const tone = last ? alarmTone(last) : s.summary.length ? 'warn' : 'blank';
+  const tone = last ? last.tone : s.summary.length ? 'warn' : 'blank';
   const gsm = live ? extra?.gsm?.data : null;
   const rpgAlarm = gsm?.rpgAlarms.length
     ? `<div class="line" data-view="rpglog"><b>RPG:</b><span class="lamp-warn">${esc(`${shortDate(gsm.time)} [${clock(gsm.time)}] >> RPG ALARM ACTIVE: ${gsm.rpgAlarms.join(', ').toUpperCase()}`)}</span></div>` : '';

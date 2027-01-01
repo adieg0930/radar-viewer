@@ -25,3 +25,17 @@ assert.equal(latestAt(obs, Date.parse('2026-12-31T12:00Z'))[0].t, 35);
 assert.equal(latestAt(obs, Date.parse('2026-12-31T15:00Z')).length, 0);
 assert.throws(() => parseCsv('<html>oops</html>'));
 console.log('metar: OK');
+
+// a request that never answers is given up on, and asking again is possible
+{
+  const { MetarFeed } = await import('../js/obs/feed.js');
+  let calls = 0;
+  const feed = new MetarFeed({ timeout: 30, request: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve({ ok: true, text: async () => 'station,valid,lon,lat\n' })) });
+  const need = { nets: ['KY_ASOS'], from: 0, to: 1000 };
+  await feed.update(need, false);
+  if (feed.busy || feed.error !== 'unavailable' || !/no answer/.test(feed.detail)) throw new Error('a hung request was not given up on');
+  feed.retry();
+  await feed.update(need, false);
+  if (calls !== 2 || feed.error || feed.detail) throw new Error('retry did not ask again');
+  console.log('hung request and retry: OK');
+}

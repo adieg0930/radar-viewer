@@ -57,6 +57,8 @@ dialog input[type="number"] { width: 80px; }
 #couplet p.warn { color: #ffb74d; }
 #metarText { position: absolute; left: 4px; right: 4px; top: 32px; margin: 0 auto; width: max-content; max-width: calc(100% - 8px); z-index: 1; background: #000e; border: 1px solid #777; border-radius: 4px; padding: 4px 8px; font: 12px/1.4 ui-monospace, monospace; cursor: pointer; }
 #metarText[hidden] { display: none; }
+#metarText { white-space: normal; }
+#metarText.status { top: 96px; color: #ffe14d; }
 .drawer input[type="range"] { width: 100%; padding: 0; }
 .drawer .linestyle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px 22px; }
 .drawer .linestyle input[type="color"] { flex: none; width: 44px; height: 28px; padding: 1px; background: none; border: 1px solid #555; }

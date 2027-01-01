@@ -515,7 +515,9 @@ function inMetarArea(area, ob) {
 function metarNeed() {
   const rect = panelRects()[0];
   const a = unproject(rect, rect.x, rect.y), b = unproject(rect, rect.x + rect.w, rect.y + rect.h);
-  const times = state.localFile ? [lightningTime()] : [...state.frames.map((f) => f.time), lightningTime()];
+  const all = state.localFile ? [lightningTime()] : [...state.frames.map((f) => f.time), lightningTime()];
+  // a scan with no time, or one left from days ago, must not stretch the request
+  const newest = Math.max(...all.filter(Number.isFinite)), times = all.filter((t) => t > newest - 12 * 3600000);
   let box = [a.lon, b.lat, b.lon, a.lat];
   const pad = 1.5; // degrees, so a small pan needs no new request
   let around = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad];
@@ -906,13 +908,31 @@ function drawMetars(rect, index) {
     state.opts.metarSize / 100, metarPick) : [];
 }
 
-/** Raw report of the tapped station, at the time on screen. */
+/** Why no station is on the map, or '' when there is nothing to explain. */
+function metarTrouble() {
+  if (metarDrawn[0]?.length) return '';
+  if (state.view.zoom < METAR_MIN_ZOOM) return 'zoom in to see stations';
+  const { obs, busy, error, detail, have } = metarFeed;
+  if (error) {
+    const wait = Math.max(0, Math.ceil((metarFeed.notBefore - Date.now()) / 1000));
+    return `${error === 'busy' ? 'the service is limiting requests' : detail.replace(/^METAR /, '') || 'request failed'} · ${wait ? `trying again in ${wait} s` : 'trying again'} · tap to try now`;
+  }
+  if (!have.at) return busy ? 'loading stations…' : 'waiting to ask for stations';
+  const area = metarArea();
+  const now = latestAt(obs, lightningTime()).length;
+  if (!now) return `no reports for this time (${obs.length} loaded)${busy ? ' · loading…' : ' · tap to try again'}`;
+  return `none in view (${metarNow().length}${area ? ` within 100 mi of ${area.wfo}` : ''})${busy ? ' · loading…' : ''}`;
+}
+
+/** Raw report of the tapped station, or what keeps stations off the map. */
 function syncMetarText() {
   const ob = state.metar && metarPick ? metarNow().find((o) => o.station === metarPick) : null;
+  const trouble = state.metar && !ob ? metarTrouble() : '';
   const box = $('metarText');
-  box.hidden = !ob;
-  if (!ob) return;
-  const text = `${category(ob) ?? '—'}  ·  ${ob.raw || `${ob.id} (no raw report)`}`;
+  box.hidden = !ob && !trouble;
+  box.classList.toggle('status', !ob); // lower, clear of the radar's own lines
+  if (box.hidden) return;
+  const text = ob ? `${category(ob) ?? '—'}  ·  ${ob.raw || `${ob.id} (no raw report)`}` : `METAR: ${trouble}`;
   if (box.textContent !== text) box.textContent = text;
 }
 
@@ -929,6 +949,7 @@ function pickMetar(x, y, panel, reach) {
 
 function setMetar(on) {
   state.metar = on;
+  if (on) metarFeed.retry(); // turning it on again is a fresh try
   store.set('metar', on);
   $('btnMetar').classList.toggle('on', on);
   metarPick = null;
@@ -2014,7 +2035,14 @@ function wireUi() {
   syncExperimental();
   $('btnMetar').classList.toggle('on', state.metar);
   $('btnMetar').onclick = () => setMetar(!state.metar);
-  $('metarText').onclick = () => { metarPick = null; draw(); };
+  $('metarText').onclick = () => {
+    // closes a report; on a status line, asks again now
+    if (metarPick) metarPick = null;
+    else { metarFeed.retry(); metarFeed.have = { nets: [], from: 0, to: 0, at: 0 }; queueMetar(0); }
+    draw();
+  };
+  // keeps the countdown on a status line current
+  setInterval(() => { if (state.metar && !metarDrawn[0]?.length && !document.hidden) draw(); }, 5000);
   const metarSize = document.querySelector('[data-opt="metarSize"]');
   metarSize.oninput = () => metarSize.onchange(); // resize while the slider moves
   wirePointer();

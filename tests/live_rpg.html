@@ -7,6 +7,23 @@ import { fetchObject } from '../js/data/s3.js';
 import { splitRecords } from '../js/decode/level2.js';
 import { bunzip2 } from '../js/decode/bzip2.js';
 const q = new URLSearchParams(location.search);
+// ?log=KPAH,KMUX&find=regex prints matching lines of those radars' RPG status logs (all lines without find)
+if (q.get('log')) {
+  await fetch('../js/decode/rpgstat.js', { cache: 'no-cache' });
+  const { parseStatusLog } = await import('../js/decode/rpgstat.js');
+  const find = new RegExp(q.get('find') || '.', 'i');
+  for (const site of q.get('log').split(',')) {
+    try {
+      const res = await fetch(`https://radar-status-relay.adieg0930.workers.dev/log/${site}`, { cache: 'no-store' });
+      const lines = res.ok ? parseStatusLog(new Uint8Array(await res.arrayBuffer())) : [];
+      const hits = lines.filter((l) => find.test(l.text));
+      document.body.append(`== ${site} HTTP ${res.status}, ${lines.length} lines, ${hits.length} match\n`);
+      for (const l of hits.slice(-40)) document.body.append(`${new Date(l.time).toISOString().slice(5, 19)} [${l.type}] ${l.text}\n`);
+    } catch (e) { document.body.append(`${site} ERROR ${e.message}\n`); }
+  }
+  document.body.append('DONE\n');
+  await new Promise(() => {});
+}
 // ?panel=KXXX shows the real status panel fed by that radar's live data
 if (q.get('panel')) {
   // skip whatever older copy of the modules the browser still holds

@@ -23,6 +23,7 @@ import { measure, intensityOdds } from './tools/couplet.js';
 import { networksFor, latestAt, category } from './obs/metar.js';
 import { MetarFeed } from './obs/feed.js';
 import { within, bufferedBox } from './obs/buffer.js';
+import { FineCounties, FINE_ZOOM } from './borders/counties.js';
 import { drawStations } from './obs/plot.js';
 import { createScan } from './scan/ui.js';
 import { AlertFeed, GROUPS, covers, shapeIndex, productText, productPage } from './warn/feed.js';
@@ -1179,6 +1180,7 @@ function viewChanged() {
 
 // ---------------------------------------------------------------- drawing
 let pending = false;
+let fineCounties = null; // set up with the other map layers
 function draw() {
   if (pending || !state.view) return;
   pending = true;
@@ -1196,16 +1198,24 @@ function render() {
   const z = state.view.zoom, o = state.opts;
   lightCwa();
   const L = map.layers;
-  if (L.counties) L.counties.visible = o.counties && z >= 5;
+  // the detailed county lines take over once all of the view's blocks are in
+  let fine = false;
+  if (o.counties && z >= FINE_ZOOM && fineCounties) {
+    const bounds = viewBounds(panelRects()[0]);
+    fineCounties.want(bounds);
+    fine = !!L.countiesFine && fineCounties.covers(bounds);
+  }
+  if (L.counties) L.counties.visible = o.counties && z >= 5 && !fine;
+  if (L.countiesFine) L.countiesFine.visible = fine;
   if (L.roads) L.roads.visible = o.roads && z >= 6.5;
   if (L.interstates) L.interstates.visible = o.roads && z >= 5;
   if (L.cwa) L.cwa.visible = o.cwa;
   if (L.cwaLit) L.cwaLit.visible = o.cwa;
   // outline colors are set panel by panel below
-  for (const [layer, width] of [[L.counties, o.countyWidth], [L.cwa, o.cwaWidth], [L.cwaLit, o.cwaWidth]]) {
+  for (const [layer, width] of [[L.counties, o.countyWidth], [L.countiesFine, o.countyWidth], [L.cwa, o.cwaWidth], [L.cwaLit, o.cwaWidth]]) {
     if (layer) layer.width = width * dpr;
   }
-  if (L.counties) L.counties.color = rgba(o.countyColor);
+  for (const layer of [L.counties, L.countiesFine]) if (layer) layer.color = rgba(o.countyColor);
   map.clear();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
@@ -2191,9 +2201,15 @@ async function init() {
   // map layers arrive independently of radar data
   const layer = (file, add) => loadJson(file).then((d) => { add(d); draw(); }).catch((e) => status(e.message, true));
   const order = () => {
-    const { counties, roads, interstates, states, cwa, cwaLit } = map.layers;
-    map.layers = Object.fromEntries(Object.entries({ counties, roads, interstates, states, cwa, cwaLit }).filter(([, v]) => v));
+    const { counties, countiesFine, roads, interstates, states, cwa, cwaLit } = map.layers;
+    map.layers = Object.fromEntries(Object.entries({ counties, countiesFine, roads, interstates, states, cwa, cwaLit }).filter(([, v]) => v));
   };
+  fineCounties = new FineCounties({ onChange: () => {
+    map.removeLayer('countiesFine');
+    map.addLayer('countiesFine', fineCounties.lines, [0.55, 0.5, 0.42, 0.55]);
+    order();
+    draw();
+  } });
   layer('counties.json', (d) => { map.addLayer('counties', d, [0.55, 0.5, 0.42, 0.55]); order(); });
   layer('states.json', (d) => { map.addLayer('states', d, [0.95, 0.95, 0.95, 0.85], true); order(); });
   layer('roads.json', (d) => {

@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>County line check</title>
+<pre id="out">reading…</pre>
+<canvas id="c" width="780" height="780" style="width:390px;background:#000"></canvas>
+<script type="module">
+  // Loads the detailed lines round Paducah and draws them in white over the bundled ones in red.
+  const fresh = `?t=${Date.now()}`;
+  const { FineCounties } = await import(`../js/borders/counties.js${fresh}`);
+  const out = document.getElementById('out'), ctx = document.getElementById('c').getContext('2d');
+  const view = [-89.2, 36.7, -88.2, 37.5];
+  const coarse = await (await fetch('../data/counties.json')).json();
+  const draw = (lines, color) => {
+    ctx.strokeStyle = color; ctx.beginPath();
+    for (const l of lines) l.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo']((x - view[0]) * 780, (view[3] - y) * 975));
+    ctx.stroke();
+  };
+  let bytes = 0;
+  const started = Date.now();
+  const fine = new FineCounties({ onChange: () => {}, get: async (url) => {
+    const res = await fetch(url), text = await res.text();
+    bytes += text.length;
+    return { ok: res.ok, status: res.status, json: async () => JSON.parse(text) };
+  } });
+  fine.want(view);
+  while (!fine.covers(view) && Date.now() - started < 30000) await new Promise((r) => setTimeout(r, 200));
+  draw(coarse, '#f44'); draw(fine.lines, '#fff');
+  const count = (lines) => lines.reduce((n, l) => n + l.length - 1, 0);
+  out.textContent = `${fine.covers(view) ? 'loaded' : 'not loaded'}: ${fine.blocks.size} blocks, ${(bytes / 1024).toFixed(0)} KB, ${((Date.now() - started) / 1000).toFixed(1)} s, ${count(fine.lines)} segments\ndone`;
+</script>

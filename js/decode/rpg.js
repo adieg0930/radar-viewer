@@ -171,6 +171,9 @@ export function readRpg(records, into = { status: [], performance: null, vcp: nu
         const s = pos + 28;
         if (s + 28 <= u8.length) {
           const time = nexradDate(dv.getUint16(s + 8), dv.getUint32(s + 4));
+          // status 5 opens the volume's last elevation (AVSET may have cut it
+          // short of the VCP's list), 4 closes it
+          if ((u8[s + 21] === 5 || u8[s + 21] === 4) && !(time < into.last?.time)) into.last = { cut: u8[s + 22], time };
           if (!into.radial || time >= into.radial.time) {
             const az = dv.getFloat32(s + 12), num = dv.getUint16(s + 10), status = u8[s + 21];
             const spacing = u8[s + 20] === 1 ? 0.5 : 1;

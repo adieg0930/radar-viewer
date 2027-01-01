@@ -1,28 +1,45 @@
-<!doctype html><meta charset="utf-8"><title>radar PRF table check</title>
+<!doctype html><meta charset="utf-8"><title>radar last cut check</title>
 <body style="font:11px monospace;white-space:pre-wrap;background:#111;color:#ddd">
 <script type="module">
-// The PRF table message (32) of each radar's newest complete volume: its header
-// and what the app's own reader makes of it. ?sites=KRTX,KPAH
+// For each radar's last complete volume: which radials carry "last elevation"
+// (status 5) and "end of volume" (4), how far the VCP's list goes, and which
+// cuts are SAILS. ?sites=KRTX,KPAH&back=1
 import { newestVolume, volumeChunks, prevVolume } from '../js/data/chunks.js';
 import { fetchObject } from '../js/data/s3.js';
 import { splitRecords } from '../js/decode/level2.js';
 import { bunzip2 } from '../js/decode/bzip2.js';
 const q = new URLSearchParams(location.search);
-await fetch('../js/decode/rpg.js', { cache: 'no-cache' });
+for (const f of ['decode/rpg', 'rpg/panel']) await fetch(`../js/${f}.js`, { cache: 'no-cache' });
 const { readRpg } = await import('../js/decode/rpg.js');
+const { cutTag } = await import('../js/rpg/panel.js');
 const say = (s) => document.body.append(s + '\n');
 for (const site of (q.get('sites') || 'KRTX').split(',')) {
   try {
-    const now = await newestVolume(site);
-    const [first] = await volumeChunks(site, prevVolume(now.id));
-    const records = splitRecords(await fetchObject('chunks', first.key)).records.map((r) => (r.compressed ? bunzip2(r.data.slice()) : r.data.slice()));
-    for (const u8 of records) {
-      const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-      for (let pos = 0; pos + 2432 <= u8.length; pos += 2432) {
-        if (u8[pos + 15] === 32) say(`${site} header: size ${dv.getUint16(pos + 12)} seg ${dv.getUint16(pos + 24)}/${dv.getUint16(pos + 26)}`);
+    let id = (await newestVolume(site)).id;
+    for (let v = 0; v < Number(q.get('back') || 1); v++) {
+      id = prevVolume(id);
+      const marks = [];
+      let top = 0, vcp = null, last = null;
+      for (const c of await volumeChunks(site, id)) {
+        const records = splitRecords(await fetchObject('chunks', c.key)).records.map((r) => (r.compressed ? bunzip2(r.data.slice()) : r.data.slice()));
+        for (const u8 of records) {
+          const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+          for (let pos = 0; pos + 28 <= u8.length;) {
+            const size = dv.getUint16(pos + 12);
+            if (u8[pos + 15] !== 31 || !size) { pos += 2432; continue; }
+            const s = pos + 28, status = u8[s + 21], cut = u8[s + 22];
+            top = Math.max(top, cut);
+            if (status === 4 || status === 5) marks.push(`status ${status} on cut ${cut} (${dv.getFloat32(s + 24).toFixed(1)}°)`);
+            pos += 12 + size * 2;
+          }
+        }
+        const got = readRpg(records);
+        vcp = got.vcp ?? vcp;
+        last = got.last ?? last;
       }
+      say(`${site} vol ${id}: VCP ${vcp?.number} lists ${vcp?.cuts.length} cuts, radials reach cut ${top}; ${marks.join(', ') || 'no marks'}`);
+      say(`   labels: ${vcp?.cuts.slice(0, top).map((_, i) => [i + 1, ...cutTag(vcp, i + 1, last)]).filter((a) => a.length > 1).map((a) => a.join(' ')).join(' | ')}`);
     }
-    say(`${site} read: ${JSON.stringify(readRpg(records).prf ?? null)}`);
   } catch (e) { say(`${site} ERROR ${e.message}`); }
 }
 say('DONE');

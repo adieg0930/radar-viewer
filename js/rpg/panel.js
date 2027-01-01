@@ -61,11 +61,34 @@ const RING = 2 * Math.PI * R_BAR; // length of the bar round the radome
 const bar = (swept) => `${(swept / 360 * RING).toFixed(1)} ${RING.toFixed(1)}`;
 const turn = (start) => `rotate(${(start - 90).toFixed(1)} ${CX} ${CY})`; // a circle's path starts at 3 o'clock
 
+const ordinal = (n) => ['1st', '2nd', '3rd'][n - 1] ?? `${n}th`;
+
+/**
+ * What the radome says under the elevation: which SAILS rescan this is, or
+ * that it is the volume's last elevation.
+ */
+export function cutTag(vcp, cut, last) {
+  if (vcp?.cuts[cut - 1]?.sails) {
+    // a rescan is a run of SAILS cuts, each opening with its surveillance turn
+    const n = vcp.cuts.slice(0, cut).filter((c, i) => c.sails && (c.wave === 'CS' || !vcp.cuts[i - 1]?.sails)).length;
+    return [ordinal(n), 'SAILS'];
+  }
+  return last?.cut === cut || cut === vcp?.cuts.length ? ['LAST'] : [];
+}
+
+// by number of lines: type size and each line's height above or below the middle
+const DOME_LINES = [[28, [10]], [26, [-4, 24]], [19, [-16, 5, 26]]];
+
+function domeText(elev, tag = []) {
+  const lines = [elev, ...tag], [size, at] = DOME_LINES[lines.length - 1];
+  return lines.map((s, i) => `<text x="${CX}" y="${CY + at[i]}" class="mid" style="font-size:${size}px">${s}</text>`).join('');
+}
+
 /** The radome: elevation in the middle, a dark bar that closes as the cut is scanned. */
 function radome(sweep) {
   return `<g data-view="vcp" class="press"><circle cx="${CX}" cy="${CY}" r="${R_DOME}" class="dome"/>${sweep
     ? `<circle cx="${CX}" cy="${CY}" r="${R_BAR}" class="sweep" transform="${turn(sweep.start)}" stroke-dasharray="${bar(sweep.swept)}"/>` : ''}
-    <text x="${CX}" y="${CY + 10}" class="mid big elev">${sweep ? sweep.elev.toFixed(1) : '--'}</text></g>`;
+    <g class="elev">${sweep ? domeText(sweep.elev.toFixed(1), sweep.tag) : domeText('--')}</g></g>`;
 }
 
 const FILL = 20; // degrees per second, about the antenna's own pace
@@ -79,7 +102,7 @@ export class Sweep {
   constructor() { this.now = null; this.next = null; this.hold = 0; }
 
   set(radial) {
-    this.next = { cut: radial.cut, elev: radial.elev, start: radial.start, swept: radial.swept };
+    this.next = { cut: radial.cut, elev: radial.elev, start: radial.start, swept: radial.swept, tag: radial.tag };
     this.now ??= { ...this.next };
   }
 
@@ -159,7 +182,7 @@ function drawing(report, { site, live, sweep, extra }) {
     ${cells(76, 42, 158, 54, [['State:', s.state.toUpperCase(), s.state === 'Operate' ? 'ok' : 'warn'], ['Oper:', OPER[s.level], OPER_TONE[s.level]]], 'control')}
     <path d="M112 210H198V420H112ZM112 210L198 280L112 350L198 420M198 210L112 280L198 350L112 420M112 280H198M112 350H198M155 210V420" class="steel"/>
     ${rect(108, 204, 94, 9, 'side')}
-    ${radome(radial && (sweep ?? radial))}
+    ${radome(radial && (sweep ?? { ...radial, tag: cutTag(vcp, radial.cut, report.last) }))}
     ${report.volumeStart ? text(226, 290, `Volume Start: ${shortDate(report.volumeStart)}  ${clock(report.volumeStart)} UT`, '') : ''}
     ${cells(448, 28, 228, 112, [
     ['VCP:', s.vcp, 'blank'],
@@ -587,7 +610,8 @@ export class StatusPanel {
       if (s && ring) {
         ring.setAttribute('transform', turn(s.start));
         ring.setAttribute('stroke-dasharray', bar(s.swept));
-        this.body.querySelector('.elev').textContent = s.elev.toFixed(1);
+        const words = domeText(s.elev.toFixed(1), s.tag), dome = this.body.querySelector('.elev');
+        if (dome.dataset.words !== words) dome.innerHTML = dome.dataset.words = words;
       }
       this.frame = requestAnimationFrame(tick);
     };
@@ -596,7 +620,8 @@ export class StatusPanel {
 
   _report(report, info) {
     this.last = { report, info: { ...info, fahrenheit: this.fahrenheit() } };
-    if (info.live && report.radial) this.sweep.set(report.radial);
+    const { radial } = report;
+    if (info.live && radial) this.sweep.set({ ...radial, tag: cutTag(report.vcp, radial.cut, report.last) });
     this._extras(report, info);
     this._draw();
     if (info.live) this._animate();

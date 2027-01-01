@@ -124,7 +124,6 @@ dialog input[type="number"] { width: 80px; }
 #rpg .main > svg text.mid { text-anchor: middle; }
 #rpg .main > svg text.white { fill: #fff; }
 #rpg .main > svg text.small { font-size: 12px; }
-#rpg .main > svg text.big { font-size: 28px; }
 #rpg .main > svg text.dim { fill: #666; }
 #rpg svg .label { fill: #c0c0c0; stroke: #000; }
 #rpg svg .side { fill: #000; }

@@ -24,6 +24,7 @@ export function merge(report, got) {
   if (got.prf) report.prf = got.prf;
   if (got.clutter) report.clutter = got.clutter;
   if (got.radial) report.radial = got.radial;
+  if (got.last) report.last = got.last;
   return report;
 }
 
@@ -58,6 +59,7 @@ export class LiveStatus {
         chunks = after;
       }
     }
+    if (this.report.volumeStart !== this.cur.time) delete this.report.last; // a new volume
     this.report.volumeStart = this.cur.time;
     let fresh = chunks.filter((c) => c.num >= this.cur.next);
     if (!fresh.length) return false;

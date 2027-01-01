@@ -1,5 +1,5 @@
 // Radar status messages, alarm decoding and following the chunk feed.
-import { Sweep, filterAlarms, render } from '../js/rpg/panel.js';
+import { Sweep, filterAlarms, render, cutTag } from '../js/rpg/panel.js';
 import { parseAlarmHistory } from '../js/rpg/extras.js';
 import assert from 'node:assert/strict';
 import { parseGsm, parseStatusLog, summarizeLog } from '../js/decode/rpgstat.js';
@@ -128,6 +128,25 @@ for (let i = 0; i < 10 && sw.now.cut === 1; i++) sw.step(0.2);
 assert.deepEqual([sw.now.cut, sw.now.swept], [2, 0]);
 for (let i = 0; i < 20; i++) sw.step(0.5);
 assert.deepEqual([sw.now.swept, sw.now.start], [60, 300]);
+
+// ---- under the elevation: which SAILS rescan, or the volume's last cut
+const cutsOf = (s) => s.split(' ').map((w) => ({ wave: w.replace('*', ''), sails: w.endsWith('*') }));
+const twice = { cuts: cutsOf('CS CD CS CD CS* CD* Batch CS* CD* Batch CD CD') };
+assert.deepEqual(twice.cuts.map((_, i) => cutTag(twice, i + 1).join(' ')),
+  ['', '', '', '', '1st SAILS', '1st SAILS', '', '2nd SAILS', '2nd SAILS', '', '', 'LAST']);
+assert.deepEqual(cutTag(twice, 11, { cut: 11 }), ['LAST']); // AVSET stopped short of the list
+assert.deepEqual(cutTag(twice, 10, { cut: 11 }), []);
+assert.deepEqual(cutTag(null, 3), []);
+const radialRec = (cut, status, ms) => {
+  const u8 = new Uint8Array(160), dv = new DataView(u8.buffer);
+  dv.setUint16(12, 60); u8[15] = 31;
+  dv.setUint32(28 + 4, ms); dv.setUint16(28 + 8, 20000); dv.setUint16(28 + 10, 1);
+  u8[28 + 20] = 1; u8[28 + 21] = status; u8[28 + 22] = cut; dv.setFloat32(28 + 24, 6.4);
+  return u8;
+};
+assert.equal(readRpg([radialRec(13, 0, 1000)]).last, undefined);
+assert.equal(readRpg([radialRec(14, 5, 2000), radialRec(14, 1, 3000)]).last.cut, 14);
+assert.equal(readRpg([radialRec(14, 4, 4000)]).last.cut, 14);
 
 // ---- the alarm window's filters
 const log = [{ time: Date.UTC(2026, 11, 31, 18, 5, 9), device: 'Transmitter', code: 98, text: 'WAVEGUIDE PRESSURE' },

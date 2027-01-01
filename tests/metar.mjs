@@ -55,3 +55,23 @@ console.log('metar: OK');
   if (feed.error || sizes.join() !== '10,10,9' || feed.obs.length !== 29) throw new Error(`batches wrong: ${sizes} ${feed.obs.length} ${feed.detail}`);
   console.log('batches: OK');
 }
+
+// turned away part way: one more try, and what arrived is kept even if that fails
+{
+  const { MetarFeed } = await import('../js/obs/feed.js');
+  const nets = Array.from({ length: 15 }, (_, i) => `${String.fromCharCode(65 + i)}A_ASOS`);
+  let calls = [], refusals = 1;
+  const feed = new MetarFeed({ between: 0, again: 0, request: async (url) => {
+    const asked = new URL(url).searchParams.getAll('network');
+    calls.push(asked[0]);
+    if (calls.length > 1 && refusals-- > 0) return { ok: false, status: 429 };
+    return { ok: true, text: async () => `station,valid,lon,lat\n${asked.map((n) => `${n.slice(0, 2)}1,2027-01-01 21:00,-85,36`).join('\n')}` };
+  } });
+  const need = { nets: [nets[12]], fetchNets: nets, from: 0, to: 1000 };
+  await feed.update(need, false);
+  if (feed.error || calls.length !== 3 || calls[0] !== nets[12] || feed.obs.length !== 15) throw new Error(`retry wrong: ${calls} ${feed.obs.length}`);
+  calls = []; refusals = 99; feed.retry(); feed.obs = []; feed.have = { nets: [], from: 0, to: 0, at: 0 };
+  await feed.update(need, false);
+  if (feed.error !== 'busy' || feed.obs.length !== 10) throw new Error(`partial wrong: ${feed.error} ${feed.obs.length}`);
+  console.log('turned away part way: OK');
+}

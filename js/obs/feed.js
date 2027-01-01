@@ -7,11 +7,12 @@ export const REFRESH = 5 * 60000; // live data is asked for again after this
 const RETRY = 60000, RETRY_MAX = 10 * 60000;
 export const PER_REQUEST = 10; // the service refuses (422) more networks than this in one request
 const BETWEEN = 1100; // and it does not like requests back to back
+const AGAIN = 5000; // one more try for a batch it turned away
 export const TIMEOUT = 30000; // a request that never answers must not block the ones after it
 
 export class MetarFeed {
-  constructor({ onChange = () => {}, request = (url) => fetch(url), now = () => Date.now(), timeout = TIMEOUT, between = BETWEEN } = {}) {
-    Object.assign(this, { onChange, request, now, timeout, between });
+  constructor({ onChange = () => {}, request = (url) => fetch(url), now = () => Date.now(), timeout = TIMEOUT, between = BETWEEN, again = AGAIN } = {}) {
+    Object.assign(this, { onChange, request, now, timeout, between, again });
     this.detail = ''; // what the last failure said
     this.obs = [];
     this.have = { nets: [], from: 0, to: 0, at: 0 };
@@ -42,14 +43,20 @@ export class MetarFeed {
     } finally { clearTimeout(timer); }
   }
 
-  // as many requests as the networks need, one after another
-  async askAll(nets, from, to) {
-    const out = [];
+  // as many requests as the networks need, one after another, into `out`
+  async askAll(nets, from, to, out) {
+    const pause = (ms) => new Promise((done) => setTimeout(done, ms));
     for (let i = 0; i < nets.length; i += PER_REQUEST) {
-      if (i) await new Promise((done) => setTimeout(done, this.between));
-      for (const ob of await this.ask(metarUrl(nets.slice(i, i + PER_REQUEST), from, to))) out.push(ob);
+      if (i) await pause(this.between);
+      const url = metarUrl(nets.slice(i, i + PER_REQUEST), from, to);
+      let got;
+      try { got = await this.ask(url); } catch (e) {
+        if (!i || (e.status !== 429 && e.status !== 503)) throw e;
+        await pause(this.again); // part way through: the limit is usually short
+        got = await this.ask(url);
+      }
+      for (const ob of got) out.push(ob);
     }
-    return out;
   }
 
   covers({ nets, from, to }) {
@@ -71,15 +78,19 @@ export class MetarFeed {
     this.busy = true;
     this.onChange();
     let again = null;
+    const got = [];
     try {
-      this.obs = await this.askAll(req.nets, req.from, req.to);
+      // what is on screen goes in the first request
+      await this.askAll([...need.nets, ...req.nets.filter((n) => !need.nets.includes(n))], req.from, req.to, got);
+      this.obs = got;
       this.have = req;
       this.error = null;
       this.detail = '';
       this.failures = 0;
       this.notBefore = this.now() + MIN_GAP;
     } catch (e) {
-      // keep the plots already on screen
+      // keep the plots already on screen, and add whatever did arrive
+      if (got.length) this.obs = [...new Map([...this.obs, ...got].map((o) => [`${o.station} ${o.time}`, o])).values()];
       // what was asked goes with it, so one screenshot tells what went wrong
       this.detail = `${e.message} (${req.nets.length} states, ${((req.to - req.from) / 3600000).toFixed(1)} h)`;
       this.error = e.status === 429 || e.status === 503 ? 'busy' : 'unavailable';

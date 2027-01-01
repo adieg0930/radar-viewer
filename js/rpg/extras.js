@@ -6,6 +6,7 @@
 // read it, so they come through our relay (relay/worker.js).
 import { listL3, latest, fetchObject } from '../data/s3.js';
 import { parseVad, parseMelting, parseAccum } from '../decode/l3info.js';
+import { parseLevel3 } from '../decode/level3.js';
 import { parseGsm, parseStatusLog, summarizeLog } from '../decode/rpgstat.js';
 
 const RELAY = 'https://radar-status-relay.adieg0930.workers.dev';
@@ -75,6 +76,9 @@ async function product(site, code, time, parse) {
   const got = parse(await fetchObject('l3', key));
   return time - got.time < 2 * 3600000 ? got : null;
 }
+
+/** The newest 0.5° reflectivity at or before `time`, or null if none within two hours. */
+export const readReflectivity = (site, time) => product(site, 'N0B', time, parseLevel3);
 
 /**
  * Each part is { data } or { error }. Notices, the alarm history and the RPG's own files

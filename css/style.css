@@ -152,11 +152,14 @@ dialog input[type="number"] { width: 80px; }
 #rpg span.lamp-bad, #rpg tr.lamp-bad { color: #fff; }
 #rpg .apps { grid-area: apps; background: #bebebe; border-left: 2px solid #555; padding: 4px; display: flex; flex-direction: column; gap: 3px; }
 #rpg .apps button { flex: 1; display: flex; align-items: center; gap: 6px; text-align: left; font-size: 12px; line-height: 1.15; padding: 2px 4px; }
-#rpg .apps button:disabled { color: #555; }
-#rpg .icon { flex: none; width: 40px; height: 35px; background: #557fae; border: 2px solid; border-color: #dcd3c4 #555 #555 #dcd3c4; fill: none; stroke: #fff; stroke-width: 2; }
-#rpg .icon text { fill: #fff; stroke: none; font: bold 13px ui-monospace, monospace; }
+#rpg .apps button:disabled { color: #666; opacity: 1; }
+#rpg .icon { flex: none; box-sizing: content-box; width: 48px; height: 48px; background: #557fae; border: 2px solid; border-color: #dcd3c4 #555 #555 #dcd3c4; fill: none; stroke: #fff; stroke-width: 1.5; }
+#rpg .icon text { fill: #fff; stroke: none; font: bold 8.5px "Arial Narrow", "Helvetica Neue", Arial, sans-serif; }
+#rpg .icon .big text { font: bold 15px ui-monospace, monospace; }
+#rpg .icon .solid { fill: #fff; stroke: none; }
+#rpg .icon .ink text { fill: #365f8f; }
+#rpg .icon .dome { fill: #b9cde4; stroke: none; }
 #rpg .icon.environ { border-color: #c0392b; }
-#rpg button:disabled .icon { filter: saturate(0.45); opacity: 0.8; }
 #rpg .msgs { grid-area: msgs; padding: 2px 4px 4px; }
 #rpg .line { display: flex; gap: 6px; margin-top: 2px; }
 #rpg .line b { width: 66px; flex: none; text-align: right; }
@@ -237,12 +240,6 @@ dialog input[type="number"] { width: 80px; }
 #rpg .levels thead th { position: sticky; top: 0; background: #c9b096; padding: 0 6px; vertical-align: bottom; }
 #rpg .levels tbody th { text-align: right; padding: 0 6px; border: 1px solid #555; }
 #rpg .levels td { min-width: 46px; text-align: center; font-weight: bold; background: #aac0de; border: 2px solid; border-color: #444 #eee #eee #444; }
-#rpg .segs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
-#rpg .segs button { min-width: 30px; }
-#rpg svg.polar { display: block; width: 100%; max-width: 420px; margin: 0 auto 6px; }
-#rpg svg.polar .back { fill: #d9d9d9; }
-#rpg svg.polar .ring { fill: none; stroke: #000a; stroke-width: 0.6; }
-#rpg svg.polar text { font-size: 9px; fill: #000; }
 #rpg .sub.environ table { width: 100%; max-width: 420px; border-collapse: collapse; }
 #rpg .sub.environ > table th, #rpg .sub.environ > table td { border: 1px solid #555; padding: 1px 6px; text-align: left; }
 #rpg .keyline { text-align: center; font-weight: bold; font-size: 12px; margin: 6px 0 0; }
@@ -268,3 +265,37 @@ dialog input[type="number"] { width: 80px; }
 }
 #rpg .sub.rpglog > table { width: 100%; max-width: 420px; border-collapse: collapse; margin-bottom: 8px; }
 #rpg .sub.rpglog > table th, #rpg .sub.rpglog > table td { border: 1px solid #555; padding: 1px 6px; text-align: left; }
+
+/* Clutter Regions Editor */
+#rpg .cre { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; }
+#rpg .cre .bar, #rpg .cre .opts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; border-bottom: 1px solid #8a735f; }
+#rpg .cre button { font: bold 11px ui-monospace, Menlo, Consolas, monospace; min-height: 0; border-radius: 0; color: #fff; }
+#rpg .cre button.blue { background: #557fae; border: 2px solid; border-color: #cdd9e8 #2c4566 #2c4566 #cdd9e8; padding: 2px 5px; }
+#rpg .cre button:disabled { opacity: 0.55; }
+#rpg .cre .group { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+#rpg .cre .padlock { margin-left: auto; background: #557fae; padding: 1px 10px; border: 2px solid; border-color: #cdd9e8 #2c4566 #2c4566 #cdd9e8; }
+#rpg .cre .files { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; padding: 4px 0; align-items: center; }
+#rpg .cre .files span { text-align: right; font-weight: bold; }
+#rpg .cre .files b { text-align: center; background: #bcbcbc; padding: 0 4px; }
+#rpg .cre .files b.white { background: #fff; }
+#rpg .cre .pictures { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 10px; padding: 4px 0; }
+#rpg .cre .left { display: flex; flex: 1 1 300px; max-width: 520px; gap: 4px; align-items: stretch; min-width: 0; }
+#rpg .cre canvas { position: static; display: block; flex: 1; min-width: 0; width: 100%; height: auto; aspect-ratio: 1; align-self: flex-start; cursor: crosshair; }
+#rpg .cre .scale { display: flex; flex-direction: column; font-size: 9px; }
+#rpg .cre .scale span { display: flex; align-items: center; justify-content: flex-end; gap: 3px; line-height: 1; flex: 1; }
+#rpg .cre .scale i { width: 9px; align-self: stretch; }
+#rpg .cre .scale em { font-style: normal; font-weight: bold; text-align: right; }
+#rpg .cre .right { flex: 0 1 220px; text-align: center; font-weight: bold; }
+#rpg .cre .right svg { display: block; width: 100%; max-width: 200px; margin: 0 auto 2px; }
+#rpg .cre .key { display: grid; grid-template-columns: auto 60px; gap: 4px 8px; justify-content: center; align-items: center; margin-top: 4px; }
+#rpg .cre .key span { text-align: right; }
+#rpg .cre .key i { height: 15px; border: 1px solid #555; }
+#rpg .cre button.radio { background: none; border: 0; color: inherit; padding: 2px 3px; display: inline-flex; align-items: center; gap: 4px; text-align: left; }
+#rpg .cre .radio i { flex: none; width: 7px; height: 7px; transform: rotate(45deg); border: 1px solid; border-color: #fff #555 #555 #fff; }
+#rpg .cre .radio.on i { background: #7a6250; border-color: #555 #fff #fff #555; }
+#rpg .cre select { flex: 1; min-width: 0; background: #557fae; color: #fff; font: bold 11px ui-monospace, Menlo, Consolas, monospace; border: 2px solid; border-color: #cdd9e8 #2c4566 #2c4566 #cdd9e8; }
+#rpg .cre .table-head span { flex: 1; text-align: center; font-weight: bold; }
+#rpg .cre table.regions { width: 100%; border-collapse: separate; border-spacing: 2px; table-layout: fixed; text-align: left; }
+#rpg .cre table.regions th { font-size: 10px; font-weight: bold; vertical-align: bottom; text-align: center; border: 1px solid; border-color: #eee #555 #555 #eee; padding: 2px 1px; white-space: normal; }
+#rpg .cre table.regions td { background: #b7c6dc; border: 1px solid #000; padding: 2px 3px; color: #000; }
+#rpg .cre table.regions td.blue { background: #557fae; color: #fff; font-weight: bold; text-align: center; }

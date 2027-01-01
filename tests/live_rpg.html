@@ -27,7 +27,7 @@ if (q.get('log')) {
 // ?panel=KXXX shows the real status panel fed by that radar's live data
 if (q.get('panel')) {
   // skip whatever older copy of the modules the browser still holds
-  await Promise.all(['rpg/panel', 'rpg/envdata', 'rpg/misc', 'env/hrrr', 'env/profile', 'rpg/status', 'rpg/extras', 'decode/l3info', 'decode/rpgstat', 'decode/rpg']
+  await Promise.all(['rpg/panel', 'rpg/envdata', 'rpg/misc', 'rpg/clutter', 'decode/level3', 'products/field', 'data/s3', 'env/hrrr', 'env/profile', 'rpg/status', 'rpg/extras', 'decode/l3info', 'decode/rpgstat', 'decode/rpg']
     .map((f) => fetch(`../js/${f}.js`, { cache: 'no-cache' })));
   const { StatusPanel } = await import('../js/rpg/panel.js').catch((e) => { document.body.textContent = `load failed: ${e.message}`; throw e; });
   const { Hrrr } = await import('../js/env/hrrr.js');

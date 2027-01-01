@@ -2,7 +2,8 @@
 // its application windows, from what the radar says about itself and the
 // public products around it. Read only; what no feed gives shows as N/A.
 import { LiveStatus, fileStatus } from './status.js';
-import { readExtras } from './extras.js';
+import { readExtras, readReflectivity } from './extras.js';
+import { clutterHtml, paintClutter, tapPlace } from './clutter.js';
 import { ENV_VIEWS } from './envdata.js';
 import { MISC_VIEWS, HALF, groundLevel, wanted, paint, probeAt } from './misc.js';
 
@@ -160,7 +161,7 @@ function rpgCells(extra, live) {
   return {
     state: gsm?.rpgState ? [gsm.rpgState.toUpperCase(), gsm.rpgState === 'Operate' ? 'ok' : 'warn'] : none,
     oper: oper ? [oper[1], oper[2]] : none,
-    shed: gsm ? (shed ? ['ACTIVE', 'warn'] : ['NONE', 'ok']) : none,
+    shed: gsm ? (shed ? ['ACTIVE', 'warn'] : ['NORMAL', 'ok']) : none,
     conflict: log && log.conflict !== null ? (log.conflict ? ['YES', 'warn'] : ['NO', 'ok']) : none,
     clearSwitch: auto(log?.switching?.clear),
     precipSwitch: auto(log?.switching?.precip),
@@ -276,17 +277,19 @@ function messages(report, { live, extra }) {
     <div class="line" data-view="alarms"><b>Alarms:</b><span class="lamp-${tone}">${esc(alarm)}</span></div>${rpgAlarm}`;
 }
 
-// Simple drawings for the application buttons, on a 44 x 38 tile.
+// The pictures on the application buttons, drawn after the RPG's, on a 48 tile.
+const words = (text, x, y, width, anchor = 'middle') => `<text x="${x}" y="${y}" text-anchor="${anchor}" textLength="${width}" lengthAdjust="spacingAndGlyphs">${text}</text>`;
+const crate = (x, y, w, h) => `<path d="M${x} ${y}h${w}v${h}h-${w}ZM${x} ${y}l${w} ${h}M${x + w} ${y}l-${w} ${h}"/>`;
 const ICONS = {
-  base: '<circle cx="22" cy="9" r="7" fill="#fff" stroke="none"/><path d="M15 17H29V30H15ZM15 17L29 30M29 17L15 30"/>',
-  clutter: '<path d="M22 0V38M0 19H44M25 4L37 3L40 12L30 16ZM6 23L18 22L12 34Z"/>',
-  bypass: '<circle cx="22" cy="17" r="13"/><circle cx="22" cy="17" r="6"/><path d="M22 2V32M7 17H37"/>',
-  prf: '<circle cx="11" cy="10" r="7" fill="#fff" stroke="none"/><path d="M6 19H16V30H6ZM22 8V12M27 6V14M32 4V16M37 2V18"/>',
-  perf: '<circle cx="22" cy="14" r="13" fill="#fff" stroke="none"/><path d="M14 9H30M12 14H32M14 19H30" style="stroke:#4a6f9c"/><path d="M13 28H31V37H13ZM13 28L31 37M31 28L13 37"/>',
-  console: '<path d="M7 4H37V26H7ZM12 9H32M12 14H32M12 19H26M5 32H39"/>',
-  environ: '<path d="M32 2V36M32 9L24 5M32 20L24 17M32 31L24 29M6 30Q18 26 20 6"/>',
-  blockage: '<path d="M2 32L14 10L22 24L30 6L42 32"/><path d="M10 17L14 10L18 17M26 14L30 6L34 14" style="stroke-width:4"/>',
-  misc: '<text x="7" y="15">M</text><text x="17" y="24">I</text><text x="22" y="31">S</text><text x="31" y="36">C</text>',
+  base: `<circle cx="24" cy="13" r="10" class="dome"/>${crate(17, 23, 14, 12)}${words('BASE DATA', 24, 45, 40)}`,
+  clutter: `<path d="M24 0V48M0 24H48M31 10L39 5L44 16L34 19ZM5 31L16 27L20 39L13 45Z"/>${words('CLUTTER', 1, 9, 30, 'start')}${words('REGIONS', 47, 31, 28, 'end')}`,
+  bypass: `<circle cx="24" cy="15" r="12"/><circle cx="24" cy="15" r="6" stroke-dasharray="3 2"/><path d="M24 1V29M10 15H38"/>${words('BYPASS', 24, 37, 26)}${words('MAP', 24, 45, 15)}`,
+  prf: `<circle cx="12" cy="11" r="8" class="solid"/>${crate(7, 20, 10, 10)}<path d="M20 11H24"/><path d="M26 9.5V12.5M30 8.5V13.5M34 7V15M38 5.5V16.5M42 4V18" style="stroke-width:2.6"/>${words('PRF', 24, 38, 14)}${words('CONTROL', 24, 46, 32)}`,
+  perf: `<circle cx="24" cy="17" r="16" class="solid"/><g class="ink">${words('RDA', 24, 12, 15)}${words('PERF', 24, 20, 20)}${words('DATA', 24, 28, 20)}</g>${crate(12, 34, 24, 13)}`,
+  console: `<path d="M12 3H36V22H12ZM16 8H32M16 12H32M16 16H32M9 25H39V30H9ZM13 27.5H35"/>${words('CONSOLE', 24, 38, 32)}${words('MESSAGES', 24, 46, 40)}`,
+  environ: `${words('ENVIRON', 2, 23, 30, 'start')}${words('DATA', 2, 32, 17, 'start')}<path d="M41 3V43M41 3H34V8M41 15L33 12M37 13.5L36 16M41 27L33 23M41 38L34 34"/><circle cx="41" cy="44" r="2"/>`,
+  blockage: `<path d="M2 24L12 9L22 24M26 20L35 5L45 20M13 36L25 19L37 36"/><path class="solid" d="M7 16.5L12 9L17 16.5L12 14ZM30 12.5L35 5L40 12.5L35 10ZM19 27.5L25 19L31 27.5L25 24Z"/>${words('BLOCKAGE', 24, 45, 40)}`,
+  misc: '<g class="big"><text x="5" y="16">M</text><text x="17" y="26">I</text><text x="24" y="35">S</text><text x="34" y="44">C</text></g>',
 };
 const APPS = [
   ['Base Data Display', 'close', 'base'], ['Clutter Regions', 'clutter', 'clutter'], ['Bypass Map Display', '', 'bypass'],
@@ -294,7 +297,7 @@ const APPS = [
   ['Environmental Data', 'environ', 'environ'], ['Blockage Data Display', '', 'blockage'], ['Miscellaneous', 'misc', 'misc'],
 ];
 const apps = () => `<div class="apps">${APPS.map(([name, view, icon]) => `<button ${view ? `data-view="${view}"` : 'disabled title="Not in any feed this app can read"'}>
-  <svg viewBox="0 0 44 38" class="icon ${icon}">${ICONS[icon]}</svg>${name}</button>`).join('')}</div>`;
+  <svg viewBox="0 0 48 48" class="icon ${icon}">${ICONS[icon]}</svg>${name}</button>`).join('')}</div>`;
 
 // ------------------------------------------------------------ the other windows
 const closeButton = (view = 'main') => `<button class="steel-btn" data-view="${view}">Close</button>`;
@@ -334,48 +337,10 @@ function alarmHistory(got, live, filter) {
   return `<h4>Alarm history</h4>${body}`;
 }
 
-// ---- clutter filter map
-const CLUTTER = [['Filter bypassed', '#ffffff'], ['Bypass map in control', '#6f9fd0'], ['Filter forced on', '#e8383d']];
-
-/** One elevation segment of the clutter map as a polar picture out to 460 km. */
-function clutterMap(azimuths) {
-  const R = 150, scale = R / 460;
-  const at = (az, r) => { const t = az * Math.PI / 180; return `${(160 + r * Math.sin(t)).toFixed(1)} ${(160 - r * Math.cos(t)).toFixed(1)}`; };
-  // neighbouring degrees with the same zones are drawn as one wedge
-  const spans = [];
-  azimuths.forEach((runs, az) => {
-    const key = JSON.stringify(runs), last = spans[spans.length - 1];
-    if (last?.key === key) last.to = az + 1; else spans.push({ key, runs, from: az, to: az + 1 });
-  });
-  const wedges = spans.flatMap(({ runs, from, to }) => runs.map(([end, op], i) => {
-    const r0 = Math.min(460, i ? runs[i - 1][0] : 0) * scale, r1 = Math.min(460, end) * scale;
-    if (r1 <= r0) return '';
-    const fill = CLUTTER[op]?.[1] ?? '#888';
-    if (to - from >= 360) { // a full ring
-      return `<circle cx="160" cy="160" r="${((r0 + r1) / 2).toFixed(1)}" fill="none" stroke="${fill}" stroke-width="${(r1 - r0).toFixed(1)}"/>`;
-    }
-    const big = to - from > 180 ? 1 : 0;
-    return `<path fill="${fill}" d="M${at(from, r1)}A${r1} ${r1} 0 ${big} 1 ${at(to, r1)}L${at(to, r0)}A${r0} ${r0} 0 ${big} 0 ${at(from, r0)}Z"/>`;
-  }));
-  const rings = [100, 200, 300, 400].map((km) => `<circle cx="160" cy="160" r="${(km * scale).toFixed(1)}" class="ring"/>
-    <text x="163" y="${(160 - km * scale - 2).toFixed(1)}">${km}</text>`).join('');
-  return `<svg viewBox="0 0 320 320" class="polar" role="img" aria-label="Clutter filter map"><circle cx="160" cy="160" r="${R}" class="back"/>
-    ${wedges.join('')}${rings}<path d="M160 10V310M10 160H310" class="ring"/><text x="156" y="9">N</text></svg>`;
-}
-
 const VIEWS = {
   clutter: {
-    title: 'Clutter Regions',
-    html(report, { segment = 0 }) {
-      const map = report.clutter;
-      if (!map) return `<div class="top">${closeButton()}</div><p>No clutter filter map in this data.</p>`;
-      const n = Math.min(segment, map.segments.length - 1);
-      return `<div class="top">${closeButton()}<span class="lock" title="Read only">🔒</span></div>
-        <div class="segs"><b>Elevation segment:</b>${map.segments.map((_, i) => `<button class="${i === n ? 'steel-btn' : 'grey-btn'}" data-act="seg${i}">${i + 1}</button>`).join('')}</div>
-        ${clutterMap(map.segments[n])}
-        <div class="legend">${CLUTTER.map(([name, fill]) => `<span style="background:${fill}">${name}</span>`).join('')}</div>
-        <p class="note">Map made ${usDate(map.time)} ${clock(map.time)} UT. Range in km. Segment 1 is the lowest.</p>`;
-    },
+    title: 'Clutter Regions Editor',
+    html: (report, { site, segment = 0, nm = true, background }) => clutterHtml(report.clutter, { site, segment, nm, background }),
   },
   prf: {
     title: 'PRF Control',
@@ -558,12 +523,24 @@ export class StatusPanel {
     this.sweep = new Sweep();
     this.frame = 0;
     this.segment = 0; // clutter map segment shown
+    this.nm = true; // clutter region ranges in nautical miles
+    this.zoom = { k: 1, x: 0, y: 0 };
+    this.background = null; // { key, at, loading, field, error }: reflectivity behind the regions
     this.extra = null; // { key, at, data }
     body.addEventListener('click', (e) => {
       const canvas = e.target.closest('.mdv canvas');
       if (canvas && this.mdv.grid?.data) {
         const r = canvas.getBoundingClientRect();
         this.mdv.probe = probeAt(this.mdv.grid.data, this.mdv.field, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+        this._draw();
+        return;
+      }
+      const picture = e.target.closest('.cre canvas');
+      const map = picture && this.last?.report.clutter;
+      if (map) {
+        const r = picture.getBoundingClientRect();
+        const place = tapPlace(picture, map, this.segment, this.zoom, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
+        this.zoom = { k: Math.min(16, this.zoom.k * 2), ...place };
         this._draw();
         return;
       }
@@ -589,6 +566,10 @@ export class StatusPanel {
     const read = (name) => this.body.querySelector(`[data-f="${name}"]`)?.value ?? '';
     if (act.startsWith('seg')) this.segment = Number(act.slice(3));
     else if (act === 'kts' || act === 'ms') this.units = act;
+    else if (act === 'ukm' || act === 'unm') this.nm = act === 'unm';
+    else if (act === 'unzoom') this.zoom = { k: 1, x: 0, y: 0 };
+    else if (act === 'rebg') this.background = null;
+    else if (act === 'zoomhint') return;
     else if (act.startsWith('lv')) Object.assign(this.mdv, { level: Number(act.slice(2)), probe: null });
     else if (/^f(T|RH|SP)$/.test(act)) Object.assign(this.mdv, { field: act.slice(1), probe: null });
     else if (act.startsWith('grid')) this.mdv.rings = act === 'gridon';
@@ -607,7 +588,8 @@ export class StatusPanel {
     const viewer = this.view === 'modeldata';
     const model = this.view.startsWith('env') || viewer ? this._profile(report, info) : null;
     if (viewer) this._grid(report, info, model);
-    const out = render(report, this.view, { ...info, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data, model, units: this.units, mdv: this.mdv });
+    const background = this.view === 'clutter' && report.clutter ? this._background(report, info) : null;
+    const out = render(report, this.view, { ...info, nm: this.nm, background, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data, model, units: this.units, mdv: this.mdv });
     let hci = this.body.querySelector('.hci');
     if (!hci) {
       this.body.innerHTML = `<div class="hci"><div class="main"></div>${apps()}<div class="msgs"></div></div>`;
@@ -620,12 +602,31 @@ export class StatusPanel {
       if (out[part] !== this.shown[part]) hci.querySelector(`.${part}`).innerHTML = this.shown[part] = out[part];
     }
     this._title(out.title);
+    const picture = this.view === 'clutter' && report.clutter && hci.querySelector('.cre canvas');
+    if (picture) paintClutter(picture, report.clutter, { segment: this.segment, zoom: this.zoom, field: background?.field });
     const canvas = viewer && this.mdv.grid?.data && hci.querySelector('.mdv canvas');
     if (canvas) {
       paint(canvas, this.mdv.grid.data, this.mdv.field, this.mdv.rings);
       // the pressure scale is only known once its map has been coloured
       if (this.mdv.field === 'SP' && !this.mdv.scaled) { this.mdv.scaled = true; this._draw(); this.mdv.scaled = false; }
     }
+  }
+
+  /** The lowest tilt's reflectivity, read only while the clutter editor is open. */
+  _background(report, { site, live }) {
+    const time = report.radial?.time ?? report.status.time;
+    const key = live ? site : `${site}@${time}`;
+    const had = this.background?.key === key ? this.background : null;
+    if (had && (had.loading || Date.now() - had.at < EXTRAS_MS)) return had;
+    const entry = this.background = { key, at: Date.now(), loading: true, field: had?.field };
+    const done = (got) => {
+      Object.assign(entry, got, { loading: false, at: Date.now() });
+      if (this.background === entry && this.open) this._draw();
+    };
+    Promise.resolve().then(() => readReflectivity(site, live ? Date.now() : time + 10 * 60000)).then(
+      (field) => done({ field }), (e) => done({ error: e.message }),
+    );
+    return entry;
   }
 
   /** The viewer's fields for the level on show, read once each. */

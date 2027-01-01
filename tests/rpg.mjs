@@ -3,6 +3,7 @@ import { Sweep, filterAlarms, render, cutTag, lastAlarm } from '../js/rpg/panel.
 import { temperatureHeights, barb } from '../js/rpg/envdata.js';
 import { MB, groundLevel, colorIndex, offset, sample, probeAt } from '../js/rpg/misc.js';
 import { parseAlarmHistory } from '../js/rpg/extras.js';
+import { regions } from '../js/rpg/clutter.js';
 import assert from 'node:assert/strict';
 import { parseGsm, parseStatusLog, summarizeLog } from '../js/decode/rpgstat.js';
 import { readRpg, parseStatus, parseVcp, parsePrf } from '../js/decode/rpg.js';
@@ -254,4 +255,14 @@ assert.match(render(radarSays, 'modeldata', { mdv: { level: 925, grid: { data: n
   assert.equal(lastAlarm(quiet, extra, false), null);
 }
 
+// clutter map -> editor regions: the whole circle, then what differs from it
+const plain = () => [[511, 1]];
+const segment = Array.from({ length: 360 }, plain);
+for (let az = 212; az < 312; az++) segment[az] = [[68, 1], [246, 2], [511, 1]];
+for (let az = 350; az < 370; az++) segment[az % 360] = [[20, 0], [511, 1]]; // through north
+assert.deepEqual(regions(segment), [
+  { from: 0, to: 360, start: 0, stop: 511, op: 1 },
+  { start: 68, stop: 246, op: 2, from: 212, to: 312 },
+  { start: 0, stop: 20, op: 0, from: 350, to: 10 },
+]);
 console.log('rpg: ok');

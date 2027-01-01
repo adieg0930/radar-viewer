@@ -112,10 +112,10 @@ point B. Drag either marker to fine tune it; a third right-click starts over and
   Tw is computed from the psychrometric equation.
 * **50 dBZ top**: highest 50 dBZ echo in the column, from all Level II tilts,
   interpolated between beams. "≥" means it is still there on the highest beam.
-* **1" hail**: the 50 dBZ height needed for 1 inch hail, from the Donavon (2010) table
-  by melting level, as reproduced in the NWS Corpus Christi
+* **50 dBZ hail height**: how high 50 dBZ has to reach for 1 inch hail, from the Donavon (2010)
+  table by melting level, as reproduced in the NWS Corpus Christi
   [warning techniques document](https://www.weather.gov/media/crp/Severe_Weather_Warning_Techniques_Buchanan_2019.pdf).
-  The number in parentheses is how far above (+) or below (-) that the echo is, in kft.
+  The line turns red when the observed echo (Level II) reaches it.
 
 The HRRR values come from the public Zarr copy on AWS (`hrrrzarr`). The squares round the radar are
 read in the background and the cursor is looked up from memory, with no request limit. The analysis

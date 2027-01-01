@@ -1119,10 +1119,10 @@ function environmentLines(field, s, lat, lon) {
   const agl = profile ? field.alt - profile.elev : 0;
   const ref = profile ? 'AGL' : 'ARL';
   let topFt = null;
-  if (!l2) lines.push(['50 dBZ height: Level 2 only', '#aaa']);
-  else if (!col) lines.push(['50 dBZ: …', '#aaa']);
-  else if (col.top === null) lines.push([col.max === null ? '50 dBZ: no radar coverage' : `no 50 dBZ here (max ${col.max > -99 ? Math.round(col.max) : '—'})`, '#aaa']);
-  else {
+  // what is observed over the cursor needs the whole volume: Level 2 only
+  if (l2 && !col) lines.push(['50 dBZ: …', '#aaa']);
+  else if (l2 && col.top === null) lines.push([col.max === null ? '50 dBZ: no radar coverage' : `no 50 dBZ here (max ${col.max > -99 ? Math.round(col.max) : '—'})`, '#aaa']);
+  else if (l2) {
     topFt = (col.top + agl) * 3.28084;
     lines.push([`50 dBZ top ${col.atLeast ? '≥' : ''}${kft(col.top + agl)} ${ref}`, '#ffd54f']);
   }
@@ -1130,12 +1130,9 @@ function environmentLines(field, s, lat, lon) {
   if (profile) {
     const z0 = levelOf(profile, 0);
     const need = z0 === null ? null : donavon((z0 - profile.elev) * 3.28084);
-    if (need === null) lines.push(['1" hail height: melting level off table', '#aaa']);
-    else {
-      const met = topFt !== null && topFt >= need;
-      const diff = topFt === null ? '' : `  (${met ? '+' : ''}${((topFt - need) / 1000).toFixed(1)})`;
-      lines.push([`1" hail needs 50 dBZ to ${(need / 1000).toFixed(1)} kft${diff}`, met ? '#ff6b6b' : '#ccc']);
-    }
+    // the Donavon height 50 dBZ has to reach for 1" hail; red once it does
+    if (need === null) lines.push(['50 dBZ hail height: melting level off table', '#aaa']);
+    else lines.push([`50 dBZ hail height: ${(need / 1000).toFixed(1)} kft`, topFt !== null && topFt >= need ? '#ff6b6b' : '#ccc']);
     lines.push([`${profile.source ?? 'Open-Meteo'} valid ${new Date(profile.valid).toISOString().slice(11, 16)}Z`, '#888']);
   }
   return lines;

@@ -1,5 +1,6 @@
 // Radar status messages, alarm decoding and following the chunk feed.
 import { Sweep, filterAlarms, render, cutTag } from '../js/rpg/panel.js';
+import { temperatureHeights, barb } from '../js/rpg/envdata.js';
 import { parseAlarmHistory } from '../js/rpg/extras.js';
 import assert from 'node:assert/strict';
 import { parseGsm, parseStatusLog, summarizeLog } from '../js/decode/rpgstat.js';
@@ -137,6 +138,7 @@ assert.deepEqual(twice.cuts.map((_, i) => cutTag(twice, i + 1).join(' ')),
 assert.deepEqual(cutTag(twice, 11, { cut: 11 }), ['LAST']); // AVSET stopped short of the list
 assert.deepEqual(cutTag(twice, 10, { cut: 11 }), []);
 assert.deepEqual(cutTag(null, 3), []);
+assert.deepEqual(cutTag({ cuts: [{}, { mrle: true }, {}] }, 2), ['MRLE']);
 const radialRec = (cut, status, ms) => {
   const u8 = new Uint8Array(160), dv = new DataView(u8.buffer);
   dv.setUint16(12, 60); u8[15] = 31;
@@ -193,4 +195,29 @@ assert.deepEqual(summarizeLog(lines), {
 assert.equal(summarizeLog(lines.slice(0, 3)).conflict, false);
 assert.deepEqual(summarizeLog([]), { switching: null, conflict: null, modelValid: null, to: null });
 
+;
+
+// ---- Environmental Data: temperature heights from a model profile, and the two windows
+const air = { elev: 200, valid: Date.UTC(2026, 11, 31, 18), levels: [
+  { z: 200, p: 990, t: 10, td: 2 }, { z: 2000, p: 795, t: -2, td: -6 }, { z: 5000, p: 540, t: -22, td: -30 }, { z: 8000, p: 356, t: -42, td: -50 }] };
+const th = temperatureHeights(air);
+assert.ok(th.t0w < th.t0 && th.t0 < th.m20 && th.m25w <= th.m20 + 3);
+assert.equal(th.t0.toFixed(1), ((200 + 1800 * 10 / 12) * 3.28084 / 1000).toFixed(1));
+assert.equal(temperatureHeights({ levels: [{ z: 0, p: 1000, t: -30, td: -35 }] }).t0, null);
+assert.match(barb(0, 0, 270, 0), /circle/);
+assert.equal(barb(0, 0, 270, 50).match(/M0 -?\d+L/g).length, 1); // one flag
+assert.equal(barb(0, 0, 270, 25).match(/l9 -3/g).length, 2);
+const radarSays = { status: { time: 0 } };
+const winds = { time: air.valid, alt: 1000, levels: [{ ft: 1500, dir: 350, kt: 10 }, { ft: 3000, dir: 10, kt: 65 }] };
+const ed = render(radarSays, 'environ', { live: false, extra: { vad: { data: winds }, melting: { data: null } }, model: { profile: air } }).main;
+assert.match(ed, /class="dir"/);
+assert.match(ed, /-25C Tw/);
+assert.doesNotMatch(ed, /NaN|undefined/);
+assert.match(ed, /d="M[\d. ]+M[\d. ]+" class="dir"/); // through north the line breaks
+const dataEntry = render(radarSays, 'envdata', { live: false, extra: { vad: { data: winds }, melting: { data: null } }, model: { profile: air }, units: 'ms' }).main;
+assert.match(dataEntry, /<th>1\.5<\/th><td>350<\/td><td>5\.1<\/td>/);
+assert.doesNotMatch(dataEntry, /NaN|undefined/);
+const noModel = render(radarSays, 'envdata', { live: false, extra: { vad: { error: 'down' }, melting: { data: null } }, model: { loading: false, profile: null } }).main;
+assert.match(noModel, /No HRRR analysis/);
+assert.doesNotMatch(noModel, /NaN|undefined/);
 console.log('rpg: ok');

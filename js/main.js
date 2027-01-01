@@ -167,6 +167,10 @@ function statusSource() {
 }
 const statusPanel = new StatusPanel({
   el: $('rpg'), body: $('rpgBody'), source: statusSource, fahrenheit: () => state.opts.fahrenheit,
+  profile: async (id, time) => {
+    const site = sites.find((s) => s.id === id);
+    return site ? (await model.at(site.lat, site.lon, time)).profile ?? null : null;
+  },
   decode: async (bytes) => (await decodeL2(bytes)).records,
 });
 

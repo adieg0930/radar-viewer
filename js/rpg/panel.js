@@ -3,10 +3,11 @@
 // public products around it. Read only; what no feed gives shows as N/A.
 import { LiveStatus, fileStatus } from './status.js';
 import { readExtras } from './extras.js';
-import { meltingLayer } from '../decode/l3info.js';
+import { ENV_VIEWS } from './envdata.js';
 
 const POLL_MS = 4000;
 const EXTRAS_MS = 5 * 60000; // how often the notices and products are read again
+const RETRY_MS = 3 * 60000; // when a model profile that could not be had is asked for again
 const NOTICE_MS = 48 * 3600000; // a notice this recent goes on the Feedback line
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const age = (t) => {
@@ -64,8 +65,8 @@ const turn = (start) => `rotate(${(start - 90).toFixed(1)} ${CX} ${CY})`; // a c
 const ordinal = (n) => ['1st', '2nd', '3rd'][n - 1] ?? `${n}th`;
 
 /**
- * What the radome says under the elevation: which SAILS rescan this is, or
- * that it is the volume's last elevation.
+ * What the radome says: which SAILS rescan this is, or under the elevation
+ * that it is an MRLE rescan or the volume's last elevation.
  */
 export function cutTag(vcp, cut, last) {
   if (vcp?.cuts[cut - 1]?.sails) {
@@ -73,6 +74,7 @@ export function cutTag(vcp, cut, last) {
     const n = vcp.cuts.slice(0, cut).filter((c, i) => c.sails && (c.wave === 'CS' || !vcp.cuts[i - 1]?.sails)).length;
     return [ordinal(n), 'SAILS'];
   }
+  if (vcp?.cuts[cut - 1]?.mrle) return ['MRLE'];
   return last?.cut === cut || cut === vcp?.cuts.length ? ['LAST'] : [];
 }
 
@@ -80,7 +82,8 @@ export function cutTag(vcp, cut, last) {
 const DOME_LINES = [[28, [10]], [26, [-4, 24]], [19, [-16, 5, 26]]];
 
 function domeText(elev, tag = []) {
-  const lines = [elev, ...tag], [size, at] = DOME_LINES[lines.length - 1];
+  // the RPG leaves the angle off a SAILS rescan
+  const lines = tag[1] === 'SAILS' ? tag : [elev, ...tag], [size, at] = DOME_LINES[lines.length - 1];
   return lines.map((s, i) => `<text x="${CX}" y="${CY + at[i]}" class="mid" style="font-size:${size}px">${s}</text>`).join('');
 }
 
@@ -402,26 +405,7 @@ const VIEWS = {
         <p class="note">The RPG's own files, posted by NOAA. The log arrives in three-hour batches, so it can run a few hours behind.</p>`;
     },
   },
-  environ: {
-    title: 'Environmental Data',
-    html(report, { extra }) {
-      if (!extra) return `<div class="top">${closeButton()}</div><p class="note">Reading the products…</p>`;
-      const { vad, melting } = extra;
-      const kft = (ft) => (ft / 1000).toFixed(1);
-      const stamp = (t) => `${usDate(t)} ${clock(t).slice(0, 5)} UT`;
-      const layer = melting.data && meltingLayer(melting.data);
-      const melt = melting.error ? `<p class="error">${esc(melting.error)}</p>`
-        : layer ? `<table>${row('Top', `${kft(melting.data.alt + layer.top * 3.28084)} kft MSL`)}${row('Bottom', `${kft(melting.data.alt + layer.bottom * 3.28084)} kft MSL`)}</table>
-          <p class="note">From the ${stamp(melting.data.time)} melting layer product.</p>`
-          : '<p class="note">No melting layer product in the last two hours.</p>';
-      const wind = vad.error ? `<p class="error">${esc(vad.error)}</p>`
-        : vad.data?.levels.length ? `<p class="note">${stamp(vad.data.time)}</p>
-          <div class="log"><table><thead><tr><th>Height (kft MSL)</th><th>Direction</th><th>Speed (kt)</th><th>RMS (kt)</th></tr></thead><tbody>${[...vad.data.levels].reverse().map((l) => `<tr>
-            <td>${kft(l.ft)}</td><td>${String(l.dir).padStart(3, '0')}°</td><td>${l.kt}</td><td>${l.rms?.toFixed(1) ?? '—'}</td></tr>`).join('')}</tbody></table></div>`
-          : '<p class="note">No wind profile in the last two hours.</p>';
-      return `<div class="top">${closeButton()}</div><h4>Melting layer</h4>${melt}<h4>VAD wind profile</h4>${wind}`;
-    },
-  },
+  ...ENV_VIEWS,
   vcp: {
     title: 'VCP and Mode Control',
     html(report, { live, extra }) {
@@ -530,8 +514,10 @@ export class StatusPanel {
    * source() -> { site, live, id, bytes: async () } for what is on screen; `id`
    * and `bytes` are only used for archive data.
    */
-  constructor({ el, body, decode, source, fahrenheit }) {
-    Object.assign(this, { el, body, decode, source, fahrenheit });
+  constructor({ el, body, decode, source, fahrenheit, profile }) {
+    Object.assign(this, { el, body, decode, source, fahrenheit, profile });
+    this.model = null; // { key, at, loading, profile, error }
+    this.units = 'kts';
     this.feed = null;
     this.file = null; // { id, report }
     this.timer = 0;
@@ -566,6 +552,7 @@ export class StatusPanel {
   _filter(act) {
     const read = (name) => this.body.querySelector(`[data-f="${name}"]`)?.value ?? '';
     if (act.startsWith('seg')) this.segment = Number(act.slice(3));
+    else if (act === 'kts' || act === 'ms') this.units = act;
     else if (act === 'clear') this.filter = clearFilter();
     else if (act === 'none') this.filter.off = new Set(Object.values(DEVICES));
     else {
@@ -578,7 +565,8 @@ export class StatusPanel {
   _draw() {
     if (!this.last) return;
     const { report, info } = this.last;
-    const out = render(report, this.view, { ...info, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data });
+    const model = this.view.startsWith('env') ? this._profile(report, info) : null;
+    const out = render(report, this.view, { ...info, sweep: this.sweep.now, filter: this.filter, segment: this.segment, extra: this.extra?.data, model, units: this.units });
     let hci = this.body.querySelector('.hci');
     if (!hci) {
       this.body.innerHTML = `<div class="hci"><div class="main"></div>${apps()}<div class="msgs"></div></div>`;
@@ -591,6 +579,23 @@ export class StatusPanel {
       if (out[part] !== this.shown[part]) hci.querySelector(`.${part}`).innerHTML = this.shown[part] = out[part];
     }
     this._title(out.title);
+  }
+
+  /** The model's profile at the radar, read only once a window asks for it. */
+  _profile(report, { site }) {
+    const time = report.radial?.time ?? report.status.time;
+    const key = `${site}@${Math.round(time / 3600000)}`;
+    const had = this.model?.key === key ? this.model : null;
+    if (had && (had.loading || had.profile || Date.now() - had.at < RETRY_MS)) return had;
+    const entry = this.model = { key, at: Date.now(), loading: true };
+    const done = (got) => {
+      Object.assign(entry, got, { loading: false, at: Date.now() });
+      if (this.model === entry && this.open) this._draw();
+    };
+    Promise.resolve(this.profile?.(site, time)).then(
+      (profile) => done({ profile }), (e) => done({ error: `HRRR temperatures: ${e.message}` }),
+    );
+    return entry;
   }
 
   _title(title) {

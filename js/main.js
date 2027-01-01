@@ -1284,10 +1284,12 @@ function drawSites(rect) {
 }
 
 function drawRings(rect, panel) {
-  const c = (panel.field?.grid ? null : panel.field) ?? sites.find((s) => s.id === state.site);
+  if (mrmsOf(panel.product)) return; // range rings are distances from a radar
+  const c = panel.field ?? sites.find((s) => s.id === state.site);
   if (!c) return;
-  ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff55'; ctx.font = '10px system-ui, sans-serif';
+  ctx.font = '10px system-ui, sans-serif';
   const path = (pts) => {
+    ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff55'; // the range labels change both
     ctx.beginPath();
     pts.forEach(([lat, lon], i) => { const [x, y] = project(rect, lon, lat); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
     ctx.stroke();
@@ -1462,13 +1464,8 @@ function gridLines(panel, colors, lat, lon) {
     else if (f.table === 'MTEMP') v = temp(raw);
     else v = `${(raw * colors.factor + colors.offset).toFixed(p?.digits ?? 1)} ${unitLabel(colors)}`;
   }
-  const lines = [[`${short(panel.product)} ${v}`, '#fff'], [`${lat.toFixed(2)}, ${lon.toFixed(2)}`, '#ccc']];
-  const site = sites.find((s) => s.id === state.site);
-  if (site) {
-    const { s, az } = inverse(site.lat, site.lon, lat, lon);
-    lines.push([`${az.toFixed(0)}° ${(s / 1852).toFixed(1)} nm from ${site.id}`, '#ccc']);
-  }
-  return lines;
+  // a national grid has no radar to measure from, so only the position is given
+  return [[`${short(panel.product)} ${v}`, '#fff'], [`${lat.toFixed(2)}, ${lon.toFixed(2)}`, '#ccc']];
 }
 
 function drawReadout(rect, x, y, lines) {

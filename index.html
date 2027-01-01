@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>Radar Viewer</title>
-<link rel="stylesheet" href="css/style.css?v=7">
+<link rel="stylesheet" href="css/style.css?v=8">
 </head>
 <body>
 <header>
@@ -36,7 +36,8 @@
     <input id="file" type="file" hidden>
   </div>
   <div class="row">
-    <div id="products"></div>
+    <select id="product" title="Radar product" aria-label="Radar product"></select>
+    <select id="mrms" title="National MRMS and FLASH grids" aria-label="MRMS or FLASH product"></select>
     <span class="sep"></span>
     <button id="tiltDown" title="Tilt down (↓)">▼</button>
     <select id="tilt" title="Elevation angle"></select>
@@ -153,6 +154,10 @@
       'js/lightning/layers.js',
       'js/lightning/worker.js',
       'js/main.js',
+      'js/mrms/catalog.js',
+      'js/mrms/data.js',
+      'js/mrms/grid.js',
+      'js/mrms/worker.js',
       'js/obs/feed.js',
       'js/obs/metar.js',
       'js/obs/plot.js',

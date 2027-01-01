@@ -15,7 +15,10 @@ import { parsePal, parseCmap, buildLut, unitFactor } from './color/pal.js';
 import { LIGHTNING, loadLightning, drawLightning, describe } from './lightning/layers.js';
 import { Hrrr } from './env/hrrr.js';
 import { fetchProfile, hasProfile, profileKey, atHeight, levelOf, donavon } from './env/profile.js';
-import { DEFAULT_TABLES, HC_LABELS, HC_CODES } from './color/defaults.js';
+import { DEFAULT_TABLES, HC_LABELS, HC_CODES, FLAG_LABELS, FLAG_CODES } from './color/defaults.js';
+import { GROUPS as MRMS_GROUPS, HEIGHTS, product as mrmsProduct, regionFor } from './mrms/catalog.js';
+import { keyAt, loadGrid } from './mrms/data.js';
+import { gridValue } from './mrms/grid.js';
 import { measure, intensityOdds } from './tools/couplet.js';
 import { networksFor, latestAt, category } from './obs/metar.js';
 import { MetarFeed } from './obs/feed.js';
@@ -59,7 +62,11 @@ const state = {
   metar: store.get('metar', false),
   alerts: { on: true, off: [], ...store.get('alerts', {}) }, // warnings layer: on/off and hidden groups
   homeCwa: store.get('homeCwa', ''), // '' follows the radar
+  mrmsHeight: store.get('mrmsHeight', 3), // km MSL, for the 3-D mosaics
 };
+/** The MRMS product a panel is showing, or null for a radar product. */
+const mrmsOf = (id) => (id?.startsWith('mrms:') ? mrmsProduct(id.slice(5)) : null);
+for (const p of state.panels) p.radar = mrmsOf(p.product) ? 'Z' : p.product; // what "MRMS off" goes back to
 const ltgData = {}; // id -> latest result for the displayed frame
 
 let sites = [];
@@ -81,6 +88,7 @@ function compile(kind, src) {
   return { kind, table, ...buildLut(table), factor: unitFactor(table, base), offset: table.offset, rf: table.rf };
 }
 function colorsFor(kind) {
+  if (kind === 'MTEMP' && state.opts.fahrenheit) kind = 'MTEMPF';
   let c = compiled.get(kind);
   if (!c) {
     try { c = compile(kind, custom[kind]); } catch { delete custom[kind]; c = compile(kind); }
@@ -335,10 +343,11 @@ const productList = () => (state.source === 'l2' ? L2_PRODUCTS : L3_PRODUCTS);
 const degrees = (t) => `${t < 0 ? '−' : ''}${Math.abs(t)} °C`;
 /** Why a temperature surface has nothing on it. */
 const bare = ({ temp, h }) => (h.some(Number.isFinite) ? `No echo at ${degrees(temp)}` : `Colder than ${degrees(temp)} all the way down`);
-/** The name on the product buttons and labels. */
-const short = (id) => L2_PRODUCTS.find((p) => p.id === id)?.label ?? id;
+/** The name in labels. */
+const short = (id) => mrmsOf(id)?.short ?? L2_PRODUCTS.find((p) => p.id === id)?.label ?? id;
 /** Keep a panel's product valid when switching between Level 2 and Level 3. */
 function mapProduct(id) {
+  if (mrmsOf(id)) return id;
   const list = productList();
   if (list.some((p) => p.id === id)) return id;
   const alias = { SRV: 'SRM', SRM: 'SRV', HHC: 'CC', HC: 'CC' }[id];
@@ -361,28 +370,31 @@ async function loadTimeline(keepFrame = false) {
     if (state.source === 'l2') {
       byProduct.l2 = await latest((t) => listL2(site, t), end, n);
     } else {
-      await Promise.all(visiblePanels().map(async (panel) => {
+      // MRMS panels have no radar files; with nothing else up, reflectivity still sets the timeline
+      const radar = visiblePanels().filter((panel) => !mrmsOf(panel.product));
+      await Promise.all((radar.length ? radar : [{ product: 'Z' }]).map(async (panel) => {
         const p = L3_PRODUCTS.find((x) => x.id === panel.product);
         byProduct[panel.product] = await latest((t) => listL3(site, l3Code(p), t), end, n);
       }));
     }
     if (gen !== generation) return;
     listing = { byProduct };
-    const main = byProduct.l2 ?? byProduct[state.panels[state.active].product] ?? [];
+    const main = byProduct.l2 ?? byProduct[state.panels[state.active].product] ?? Object.values(byProduct)[0] ?? [];
     const atEnd = state.frame >= state.frames.length - 1;
     state.frames = state.source === 'l2' ? timelineFrames(main) : main.map((key) => ({ key, time: keyTime(key) }));
     state.frame = keepFrame && !atEnd ? Math.min(state.frame, state.frames.length - 1) : state.frames.length - 1;
     if (!rapidActive()) rapid.stop();
     status('');
+    const none = `No ${state.source === 'l2' ? 'Level 2 volumes' : 'Level 3 products'} found for ${site} at that time`;
     if (!state.frames.length) {
       for (const p of state.panels) { p.field = null; p.note = ''; }
-      status(`No ${state.source === 'l2' ? 'Level 2 volumes' : 'Level 3 products'} found for ${site} at that time`, true);
+      status(none, true);
       draw();
-      return;
+      if (!visiblePanels().some((p) => mrmsOf(p.product))) return; // MRMS does not need the radar
     }
     await show();
     // after the finished volume is on screen, start following the chunk feed
-    if (gen === generation && rapidActive()) {
+    if (gen === generation && rapidActive() && byProduct.l2.length) {
       const base = byProduct.l2.at(-1);
       rapid.start(site, base, keyTime(base), loadVolume);
     }
@@ -391,7 +403,29 @@ async function loadTimeline(keepFrame = false) {
   }
 }
 
+/** The moment an MRMS grid should match: now at the live end, else the frame. */
+function mrmsMoment(frame) {
+  if (state.localFile) return (state.localFile.field ?? summaries.get(state.localFile.key))?.time ?? Date.now();
+  if (state.live && !state.playing && state.frame >= state.frames.length - 1) return Date.now();
+  return frame?.time ?? (state.live ? Date.now() : state.time);
+}
+async function mrmsField(p, frame) {
+  const key = await keyAt(regionFor(state.site), p, state.mrmsHeight, mrmsMoment(frame));
+  // loops keep several grids in memory, so each is kept at half the detail
+  return key ? loadGrid(key, p, state.count > 1 ? 3500 : 7000, (f) => map.forget(f)) : null;
+}
+/** Is there anything on the grid that the colour table would draw? */
+function gridEmpty(f) {
+  const top = f.levels[f.levels.length - 1].data;
+  let most = 0;
+  for (const x of top) if (x > most) most = x;
+  const v = (f.r + most * f.e) * f.d, c = colorsFor(f.table);
+  return v <= f.floor || v * c.factor + c.offset < c.min;
+}
+
 async function fieldFor(panel, frame) {
+  const mrms = mrmsOf(panel.product);
+  if (mrms) return mrmsField(mrms, frame);
   if (state.localFile) {
     return state.localFile.level2 ? level2Field(state.localFile.key, panel.product) : state.localFile.field;
   }
@@ -408,11 +442,17 @@ async function show() {
   const token = ++showToken;
   const frame = state.frames[state.frame];
   await Promise.all(visiblePanels().map(async (panel) => {
+    const mrms = mrmsOf(panel.product);
     try {
+      if (mrms && !panel.field) status(`Loading ${mrms.name}…`);
       const f = await fieldFor(panel, frame);
       if (token !== showToken) return;
+      if (mrms && $('status').textContent === `Loading ${mrms.name}…`) status('');
       panel.field = f;
-      panel.note = !f ? `${short(panel.product)}: not available` : panel.product === 'TDS' && !f.gates ? 'No debris signature found'
+      const region = regionFor(state.site);
+      panel.note = mrms ? (!f ? `${mrms.short}: no file near this time${region === 'CONUS' ? '' : ` for ${region}`}`
+        : gridEmpty(f) ? `${mrms.short}: nothing on the map right now` : '')
+        : !f ? `${short(panel.product)}: not available` : panel.product === 'TDS' && !f.gates ? 'No debris signature found'
         : panel.product === 'GUST' && !f.gates ? 'No gust potential of 25 kt or more'
         : f.iso && !f.gates ? (f.kind === 'ZDRC' && f.iso.h.some(Number.isFinite) ? 'No ZDR columns' : bare(f.iso)) : '';
     } catch (e) {
@@ -502,11 +542,14 @@ function cwaOutlines(data) {
   map.addLayer('cwa', data.flatMap((c) => c[2]), [1, 0.62, 0.15, 0.95], true);
 }
 
+/** Volume time of the radar product on screen, if any panel shows one. */
+const radarTime = () => visiblePanels().find((p) => p.field && !p.field.grid)?.field.time;
+
 /** Warnings match the frame on screen, or now at the live end. */
 function alertMoment() {
   const live = state.live && !state.localFile && !state.playing && state.frame >= state.frames.length - 1;
   if (live) return { time: Date.now(), live };
-  return { time: state.panels[0].field?.time ?? state.frames[state.frame]?.time ?? (state.live ? Date.now() : state.time), live };
+  return { time: radarTime() ?? state.frames[state.frame]?.time ?? (state.live ? Date.now() : state.time), live };
 }
 function queueAlerts(delay = 0) {
   clearTimeout(alertTimer);
@@ -645,7 +688,7 @@ function queueStorms(delay = 600) {
 }
 /** The analysis to draw over the frame on screen: none if it is from another time. */
 function stormScans() {
-  const time = state.panels[0].field?.time;
+  const time = radarTime();
   if (storms.site !== state.site || state.localFile || !time) return [];
   return storms.scans.filter((s) => s.time <= time + 120000 && time - s.time < 1200000);
 }
@@ -775,7 +818,7 @@ function setMetar(on) {
 function lightningTime() {
   const atLiveEnd = state.live && !state.localFile && !state.playing && state.frame >= state.frames.length - 1;
   if (atLiveEnd) return Math.floor(Date.now() / 20000) * 20000;
-  return state.panels[0].field?.time ?? state.frames[state.frame]?.time ?? (state.live ? Date.now() : state.time);
+  return radarTime() ?? state.frames[state.frame]?.time ?? (state.live ? Date.now() : state.time);
 }
 
 let ltgToken = 0;
@@ -859,7 +902,7 @@ const model = new Hrrr({ onLoad: () => { draw(); queueReadout(); } });
 /** Keep the model round the radar in memory, ready for the cursor. */
 function preloadModel() {
   const field = state.panels[0]?.field;
-  if (state.opts.env && field && !document.hidden) model.preload(field.lat, field.lon, field.time).catch(() => {});
+  if (state.opts.env && field && !field.grid && !document.hidden) model.preload(field.lat, field.lon, field.time).catch(() => {});
 }
 const columnCache = { id: '' }; // radar column under the cursor
 let readoutTimer;
@@ -874,7 +917,7 @@ function queueReadout() {
     const lat = invY(cursor.wy), lon = invX(cursor.wx);
     const panel = state.panels[cursor.panel] ?? state.panels[0];
     const time = panel.field?.time;
-    if (!time) return;
+    if (!time || panel.field.grid) return;
 
     const key = state.localFile ? (state.localFile.level2 ? state.localFile.key : null)
       : state.source === 'l2' ? state.frames[state.frame]?.key : null;
@@ -1083,7 +1126,7 @@ function drawSites(rect) {
 }
 
 function drawRings(rect, panel) {
-  const c = panel.field ?? sites.find((s) => s.id === state.site);
+  const c = (panel.field?.grid ? null : panel.field) ?? sites.find((s) => s.id === state.site);
   if (!c) return;
   ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff55'; ctx.font = '10px system-ui, sans-serif';
   const path = (pts) => {
@@ -1101,7 +1144,7 @@ function drawRings(rect, panel) {
 }
 
 const UNIT = { REF: 'dBZ', VEL: 'kt', SRV: 'kt', SW: 'kt', ZDR: 'dB', RHO: '', PHI: '°', KDP: '°/km', ROT: '×10⁻³/s', NROT: '', DIV: '×10⁻³/s', TDS: 'CC', ZDRC: 'kft', GUST: 'kt', HC: '', EET: 'kft', VIL: 'kg/m²', PRECIP: 'in' };
-const unitLabel = (c) => (['RHO', 'TDS', 'HC'].includes(c.kind) ? '' : c.table.units || UNIT[c.kind] || '');
+const unitLabel = (c) => (['RHO', 'TDS', 'HC', 'MFLAG', 'MID', 'MQI'].includes(c.kind) ? '' : c.table.units || UNIT[c.kind] || '');
 
 function drawLegend(rect, panel, colors) {
   const f = panel.field;
@@ -1109,7 +1152,9 @@ function drawLegend(rect, panel, colors) {
     const bw = Math.min(360, rect.w - 20), x0 = rect.x + (rect.w - bw) / 2, y0 = rect.y + 4;
     const lut = colors.lut;
     ctx.fillStyle = '#000'; ctx.fillRect(x0 - 2, y0 - 2, bw + 4, 24);
-    for (let i = 0; i < (colors.kind === 'HC' ? 0 : bw); i++) {
+    // MRMS scales with uneven steps get one equal block a step
+    const blocks = colors.kind.startsWith('M') && colors.table.stops.every((s) => s.solid);
+    for (let i = 0; i < (colors.kind === 'HC' || blocks ? 0 : bw); i++) {
       const k = Math.min(2047, Math.floor((i / bw) * 2048)) * 4;
       ctx.fillStyle = `rgba(${lut[k]},${lut[k + 1]},${lut[k + 2]},${lut[k + 3] / 255})`;
       ctx.fillRect(x0 + i, y0, 1.5, 9);
@@ -1124,6 +1169,17 @@ function drawLegend(rect, panel, colors) {
         ctx.fillRect(x0 + i * cw, y0, cw - 1, 9);
         text(abbr, x0 + (i + 0.5) * cw, y0 + 19, '#fff', 'center');
       });
+    } else if (blocks) {
+      const { stops } = colors.table;
+      const room = unitLabel(colors) ? ctx.measureText(unitLabel(colors)).width + 6 : 0;
+      const cw = (bw - room) / stops.length;
+      stops.forEach(({ v, c1 }, i) => {
+        ctx.fillStyle = `rgb(${c1[0]},${c1[1]},${c1[2]})`;
+        ctx.fillRect(x0 + i * cw, y0, cw - 1, 9);
+        const label = colors.kind === 'MFLAG' ? FLAG_CODES[v] ?? v : v >= 1000 ? `${v / 1000}k` : v;
+        text(String(label), x0 + i * cw + (colors.kind === 'MFLAG' ? cw / 2 : 1), y0 + 19, '#fff', colors.kind === 'MFLAG' ? 'center' : 'left');
+      });
+      text(unitLabel(colors), x0 + bw, y0 + 19, '#aaa', 'right');
     } else {
       const span = colors.max - colors.min;
       const room = unitLabel(colors) ? ctx.measureText(unitLabel(colors)).width + 14 : 8;
@@ -1139,22 +1195,26 @@ function drawLegend(rect, panel, colors) {
     }
   }
   ctx.font = 'bold 12px ui-monospace, monospace';
-  const name = productList().find((p) => p.id === panel.product)?.name ?? panel.product;
+  const mrms = mrmsOf(panel.product);
+  const name = mrms ? `${mrms.name}${mrms.levels ? ` · ${state.mrmsHeight} km MSL` : ''}`
+    : productList().find((p) => p.id === panel.product)?.name ?? panel.product;
   const x = rect.x + rect.w - 6, y = rect.y + rect.h - 8;
   if (f) {
     const t = new Date(f.time).toISOString();
     const el = f.elev ? `${f.elev.toFixed(1)}° ` : '';
     const tag = Math.min(rect.w, 320);
     ctx.fillStyle = '#000b'; ctx.fillRect(x + 6 - tag, y - 28, tag, 36);
-    text(`${f.site || state.site} ${el}${short(panel.product)}  ${t.slice(0, 10)} ${t.slice(11, 19)}Z`, x, y, '#fff', 'right');
+    const where = f.grid ? `MRMS${regionFor(state.site) === 'CONUS' ? '' : ` ${regionFor(state.site)}`}` : f.site || state.site;
+    text(`${where} ${el}${short(panel.product)}  ${t.slice(0, 10)} ${t.slice(11, 19)}Z`, x, y, '#fff', 'right');
     const age = state.live && !state.localFile ? Math.round((Date.now() - f.time) / 60000) : 0;
     const sm = f.motion ? ` (storm ${state.opts.stormDir}° ${state.opts.stormSpeed} kt)` : f.storm ? ` (storm ${f.storm.dirFrom.toFixed(0)}° ${f.storm.speedKt.toFixed(0)} kt)` : '';
     const frames = state.frames.length > 1 && !state.localFile ? `  [${state.frame + 1}/${state.frames.length}]` : '';
-    const fast = isRapidKey(state.frames[state.frame]?.key) && !state.localFile ? '  · rapid' : '';
+    const fast = !f.grid && isRapidKey(state.frames[state.frame]?.key) && !state.localFile ? '  · rapid' : '';
     const from = f.iso ? ` (${f.iso.source} ${new Date(f.iso.valid).toISOString().slice(11, 16)}Z)`
       : f.kind !== 'GUST' ? ''
         : f.wind ? ` (+${Math.round((f.wind.speed / 3) * 1.943844)} kt for HRRR wind)` : ' (no model wind added)';
-    text(`${name}${from}${sm}${fast}${age > 15 ? `  ⚠ ${age} min old` : ''}${frames}`, x, y - 15, age > 15 ? '#ffb74d' : '#ccc', 'right');
+    const old = age > (mrms ? mrms.every + 15 : 15); // hourly grids are meant to be older
+    text(`${name}${from}${sm}${fast}${old ? `  ⚠ ${age} min old` : ''}${frames}`, x, y - 15, old ? '#ffb74d' : '#ccc', 'right');
   }
   if (panel.note) text(panel.note, rect.x + rect.w / 2, rect.y + 46, '#ffd54f', 'center');
 }
@@ -1185,6 +1245,10 @@ function drawCursor(rect, panel, colors, index) {
   if (!panel.field || !colors) return;
   if (!$('couplet').hidden && markerAt(x, y, 60)) return; // the couplet box has this spot
   const lat = invY(cursor.wy), lon = invX(cursor.wx);
+  if (panel.field.grid) {
+    drawReadout(rect, x, y, gridLines(panel, colors, lat, lon));
+    return;
+  }
   const s = sample(panel.field, lat, lon);
   let v = 'no data';
   if (s.value === RF) v = 'RF';
@@ -1197,7 +1261,30 @@ function drawCursor(rect, panel, colors, index) {
     [`${s.az.toFixed(0)}° ${(s.ground / 1852).toFixed(1)} nm  ${Math.round((s.height * 3.28084) / 100) * 100} ft ARL`, '#ccc']];
   // the long environment block only goes in the panel being pointed at
   if (state.opts.env && index === cursor.panel) lines.push(...environmentLines(panel.field, s, lat, lon));
+  drawReadout(rect, x, y, lines);
+}
 
+/** Readout of a grid: its value and where that is from the radar. */
+function gridLines(panel, colors, lat, lon) {
+  const f = panel.field, p = mrmsOf(panel.product);
+  const raw = gridValue(f, lat, lon);
+  let v = 'no data';
+  if (raw !== null && raw > f.floor) {
+    if (f.table === 'MFLAG') v = FLAG_LABELS[Math.round(raw)] ?? `type ${Math.round(raw)}`;
+    else if (f.table === 'MID') v = `method ${Math.round(raw)}`;
+    else if (f.table === 'MTEMP') v = temp(raw);
+    else v = `${(raw * colors.factor + colors.offset).toFixed(p?.digits ?? 1)} ${unitLabel(colors)}`;
+  }
+  const lines = [[`${short(panel.product)} ${v}`, '#fff'], [`${lat.toFixed(2)}, ${lon.toFixed(2)}`, '#ccc']];
+  const site = sites.find((s) => s.id === state.site);
+  if (site) {
+    const { s, az } = inverse(site.lat, site.lon, lat, lon);
+    lines.push([`${az.toFixed(0)}° ${(s / 1852).toFixed(1)} nm from ${site.id}`, '#ccc']);
+  }
+  return lines;
+}
+
+function drawReadout(rect, x, y, lines) {
   ctx.font = `bold ${rect.w < 500 ? 11 : 12}px ui-monospace, monospace`;
   const lh = 15;
   const bw = Math.max(...lines.map(([t]) => ctx.measureText(t).width)) + 10;
@@ -1311,18 +1398,41 @@ function status(msg, error = false) {
   $('status').classList.toggle('error', error);
 }
 
+/** The two product menus show what the active panel is on. */
 function syncProductUi() {
   const active = state.panels[state.active].product;
-  $('products').replaceChildren(...productList().map((p) => {
-    const b = document.createElement('button');
-    b.textContent = p.label ?? p.id; b.title = p.name; b.dataset.id = p.id;
-    b.classList.toggle('on', p.id === active);
-    b.onclick = () => setProduct(p.id);
-    return b;
-  }));
+  const mrms = mrmsOf(active);
+  const radar = $('product');
+  radar.replaceChildren(...(mrms ? [new Option('Radar…', '')] : []),
+    ...productList().map((p) => new Option(`${p.label ?? p.id} · ${p.name}`, p.id)));
+  radar.value = mrms ? '' : active;
+  radar.classList.toggle('on', !mrms);
+  const menu = $('mrms');
+  if (!menu.options.length) {
+    menu.append(new Option('MRMS / FLASH…', ''), ...MRMS_GROUPS.map((g) => {
+      const group = document.createElement('optgroup');
+      group.label = g.name;
+      group.append(...g.products.map((p) => new Option(p.name, `mrms:${p.id}`)));
+      return group;
+    }));
+  }
+  menu.options[0].textContent = mrms ? 'MRMS off (back to radar)' : 'MRMS / FLASH…';
+  menu.value = mrms ? active : '';
+  menu.classList.toggle('on', !!mrms);
 }
 
+/** The tilt menu; on a 3-D mosaic it picks the height instead. */
 function syncTiltUi() {
+  const mrms = mrmsOf(state.panels[state.active].product);
+  for (const id of ['tilt', 'tiltUp', 'tiltDown']) $(id).hidden = !!mrms && !mrms.levels;
+  $('tilt').title = mrms?.levels ? 'Height above sea level' : 'Elevation angle';
+  if (mrms) {
+    $('cut').hidden = true;
+    if (!mrms.levels) return;
+    $('tilt').replaceChildren(...HEIGHTS.map((km) => new Option(`${km} km · ${Math.round(km * 3.28084)} kft`, km)));
+    $('tilt').value = state.mrmsHeight;
+    return;
+  }
   let options;
   if (state.source === 'l3' && !state.localFile) {
     options = L3_TILTS.map((t) => ({ angle: t.angle, label: t.label }));
@@ -1349,17 +1459,30 @@ function setAngle(angle) {
   syncTiltUi();
   if (state.source === 'l3' && !state.localFile) loadTimeline(true); else show();
 }
+function chooseTilt(value) {
+  if (!mrmsOf(state.panels[state.active].product)) return setAngle(value);
+  state.mrmsHeight = value;
+  store.set('mrmsHeight', value);
+  syncTiltUi();
+  show();
+}
 function stepTilt(d) {
   const sel = $('tilt');
+  if (sel.hidden) return;
   const i = Math.max(0, Math.min(sel.options.length - 1, sel.selectedIndex + d));
-  if (i !== sel.selectedIndex) setAngle(+sel.options[i].value);
+  if (i !== sel.selectedIndex) chooseTilt(+sel.options[i].value);
 }
 
 function setProduct(id) {
-  state.panels[state.active].product = id;
-  state.panels[state.active].field = null;
+  const panel = state.panels[state.active];
+  panel.product = id;
+  if (!mrmsOf(id)) panel.radar = id;
+  panel.field = null;
+  panel.note = '';
   store.set('products', state.panels.map((p) => p.product));
   syncProductUi();
+  syncTiltUi();
+  draw();
   if (state.source === 'l3' && !state.localFile) loadTimeline(true); else show();
 }
 
@@ -1431,6 +1554,7 @@ async function openFile(file) {
   stop();
   rapid.stop();
   couplet.a = couplet.b = null;
+  for (const p of state.panels) if (mrmsOf(p.product)) p.product = mapProduct(p.radar);
   try {
     status(`Reading ${file.name}…`);
     let bytes = new Uint8Array(await file.arrayBuffer());
@@ -1537,7 +1661,13 @@ function wireUi() {
     store.set('nPanels', state.nPanels); syncProductUi(); draw();
     if (state.source === 'l3' && !state.localFile) loadTimeline(true); else show();
   };
-  $('tilt').onchange = (e) => setAngle(+e.target.value);
+  $('tilt').onchange = (e) => chooseTilt(+e.target.value);
+  $('product').onchange = (e) => { if (e.target.value) setProduct(e.target.value); e.target.blur(); };
+  $('mrms').onchange = (e) => {
+    const panel = state.panels[state.active];
+    setProduct(e.target.value || mapProduct(panel.radar));
+    e.target.blur();
+  };
   $('tiltUp').onclick = () => stepTilt(1);
   $('tiltDown').onclick = () => stepTilt(-1);
   $('cut').onchange = (e) => { state.cut = +e.target.value; show(); };
@@ -1578,7 +1708,12 @@ function wireUi() {
   stage.ondragover = (e) => e.preventDefault();
   stage.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]); };
 
-  $('ctKind').replaceChildren(...Object.keys(DEFAULT_TABLES).map((k) => new Option(k === 'REF' ? 'REF (Z)' : k === 'RHO' ? 'CC' : k, k)));
+  const tableNames = { REF: 'REF (Z)', RHO: 'CC', MMESH: 'MRMS hail size', MQPE: 'MRMS rainfall', MRATE: 'MRMS rain rate', MPROB: 'MRMS probability',
+    MSHI: 'MRMS severe hail index', MTRACK: 'MRMS rotation tracks', MTOP: 'MRMS echo top', MVILD: 'MRMS VIL density', MTHICK: 'MRMS height above 0/−20 °C',
+    MHGT: 'MRMS height', MCG: 'MRMS CG density', MJUMP: 'MRMS lightning jump', MFLAG: 'MRMS precip type', MID: 'MRMS rate method',
+    MARI: 'MRMS return period', MFFG: 'MRMS % of guidance', MUNITQ: 'MRMS unit streamflow', MFLOW: 'MRMS streamflow', MSOIL: 'MRMS soil saturation',
+    MQI: 'MRMS quality', MTEMP: 'MRMS temperature °C', MTEMPF: 'MRMS temperature °F' };
+  $('ctKind').replaceChildren(...Object.keys(DEFAULT_TABLES).map((k) => new Option(tableNames[k] ?? k, k)));
   $('btnColors').onclick = () => {
     $('ctKind').value = state.panels[state.active].field?.table ?? 'REF';
     fillColorDialog(); $('colors').showModal();
@@ -1752,7 +1887,8 @@ async function init() {
   if (q.get('source') === 'l2' || q.get('source') === 'l3') state.source = q.get('source');
   if (Date.parse(q.get('time'))) { state.time = Date.parse(q.get('time')); setLive(false); showTime(state.time); }
   if (+q.get('panels')) state.nPanels = [1, 2, 4].includes(+q.get('panels')) ? +q.get('panels') : 1;
-  if (q.get('product')) state.panels[0].product = q.get('product').toUpperCase();
+  const wanted = q.get('product');
+  if (wanted) state.panels[0].product = wanted.startsWith('mrms:') ? wanted : wanted.toUpperCase();
   for (const p of state.panels) p.product = mapProduct(p.product);
   const s = sites.find((x) => x.id === state.site);
   if (!state.view || q.get('site')) state.view = { cx: mercX(s.lon), cy: mercY(s.lat), zoom: 7.5 };

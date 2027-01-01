@@ -8,7 +8,7 @@ export const HEIGHTS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.
 const level = (km) => km.toFixed(2).padStart(5, '0');
 
 // Values at or below the floor are the file's "missing" or "no coverage" codes.
-const COUNT = -0.5, DBZ = -98, ALL = -1e9;
+const COUNT = -0.5, DBZ = -98, ALL = -1e9, NONE = -0.0001; // NONE: lightning density codes -1 arrive as -0.001
 
 export const GROUPS = [];
 const byId = new Map();
@@ -77,10 +77,10 @@ add('HeightCompositeReflectivity_00.50', 'Height of composite reflectivity', 'Co
 add('HeightLowLevelCompositeReflectivity_00.50', 'Height of low-level composite', 'Low comp hgt', 'MHGT', 'kft', COUNT);
 
 section('Lightning');
-for (const m of [1, 5, 15, 30]) add(`NLDN_CG_${String(m).padStart(3, '0')}min_AvgDensity_00.00`, `Cloud-to-ground density, ${m} min`, `CG ${m} min`, 'MCG', 'fl/km²/min', COUNT, 1, { digits: 3 });
-for (const m of [30, 60]) add(`LightningProbabilityNext${m}minGrid_scale_1`, `Lightning probability, next ${m} min`, `Ltg ${m} min`, 'MPROB', '%', ALL, 2, { digits: 0 });
-add('LtgJumpGrid_scale_1', 'Lightning jump', 'Ltg jump', 'MJUMP', '', -9999);
-add('LtgJumpGrid_Max_005min_scale_1', 'Lightning jump, 5 min max', 'Jump 5 min', 'MJUMP', '', -9999);
+for (const m of [1, 5, 15, 30]) add(`NLDN_CG_${String(m).padStart(3, '0')}min_AvgDensity_00.00`, `Cloud-to-ground density, ${m} min`, `CG ${m} min`, 'MCG', 'fl/km²/min', NONE, 1, { digits: 3 });
+for (const m of [30, 60]) add(`LightningProbabilityNext${m}minGrid_scale_1`, `Lightning probability, next ${m} min`, `Ltg ${m} min`, 'MPROB', '%', COUNT, 2, { digits: 0 });
+add('LtgJumpGrid_scale_1', 'Lightning jump', 'Ltg jump', 'MJUMP', '');
+add('LtgJumpGrid_Max_005min_scale_1', 'Lightning jump, 5 min max', 'Jump 5 min', 'MJUMP', '');
 
 section('Precipitation rate and type');
 add('PrecipRate_00.00', 'Precipitation rate', 'Rate', 'MRATE', 'in/hr', COUNT, 2, { digits: 2 });

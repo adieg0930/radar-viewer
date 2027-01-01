@@ -208,9 +208,45 @@ SolidColor: 10 255 255 255`,
 
 DEFAULT_TABLES.SRV = DEFAULT_TABLES.VEL;
 
+// MRMS. "Scale" turns the file's metric values into the units shown.
+const solid = (pairs) => pairs.map(([v, c]) => `SolidColor: ${v} ${c}`).join('\n');
+const HAIL = solid([[0.1, '120 120 120'], [0.5, '0 190 255'], [0.75, '0 100 255'], [1, '0 200 0'], [1.5, '255 255 0'], [1.75, '255 180 0'], [2, '255 100 0'], [2.5, '230 0 0'], [3, '160 0 0'], [4, '255 0 255']]);
+const RAIN = DEFAULT_TABLES.PRECIP.replace('Units: in', 'Units: in\nScale: 0.0393701');
+const TEMPS = [[-40, '255 0 255'], [-30, '130 0 200'], [-20, '40 60 200'], [-10, '0 140 255'], [0, '170 230 255'], [0.01, '0 130 70'], [10, '80 200 40'], [20, '250 230 0'], [30, '255 110 0'], [40, '200 0 0'], [50, '255 150 200']];
+const temps = (units, f) => `Units: ${units}\nStep: ${units === 'F' ? 20 : 10}\n${units === 'F' ? 'Scale: 1.8\nOffset: 32\n' : ''}${TEMPS.map(([c, rgb]) => `Color: ${f(c)} ${rgb}`).join('\n')}`;
+Object.assign(DEFAULT_TABLES, {
+  MMESH: `Units: in\nScale: 0.0393701\n${HAIL}`,
+  MQPE: RAIN,
+  MRATE: `Units: in/hr\nScale: 0.0393701\n${solid([[0.01, '120 120 120'], [0.1, '0 190 255'], [0.25, '0 100 255'], [0.5, '0 200 0'], [1, '255 255 0'], [1.5, '255 180 0'], [2, '255 100 0'], [3, '230 0 0'], [4, '255 0 255'], [6, '255 255 255']])}`,
+  MPROB: `Units: %\n${solid([[1, '90 90 90'], [10, '0 130 200'], [20, '0 180 180'], [30, '0 190 0'], [40, '150 210 0'], [50, '240 230 0'], [60, '255 170 0'], [70, '255 110 0'], [80, '230 0 0'], [90, '255 0 255']])}`,
+  MSHI: `Units: SHI\n${solid([[1, '90 90 90'], [10, '0 130 200'], [30, '0 190 0'], [60, '240 230 0'], [100, '255 120 0'], [200, '230 0 0'], [400, '255 0 255'], [700, '255 255 255']])}`,
+  MTRACK: `Units: 10^-3/s\nStep: 5\nColor4: 3 110 110 110 150\nColor4: 5 130 90 40 220\nColor4: 7 220 180 0 255\nColor4: 10 255 110 0 255\nColor4: 15 230 0 0 255\nColor4: 20 255 0 255 255\nColor4: 30 255 255 255 255`,
+  MTOP: `Units: kft\nScale: 3.28084\n${DEFAULT_TABLES.EET.replace('Units: kft\n', '')}`,
+  MVILD: `Units: g/m3\n${solid([[0.1, '90 90 90'], [1, '0 130 200'], [2, '0 190 0'], [3, '240 230 0'], [3.5, '255 120 0'], [4, '230 0 0'], [5, '255 0 255'], [6, '255 255 255']])}`,
+  MTHICK: `Units: kft\nScale: 3.28084\n${solid([[-30, '110 110 110'], [0, '0 150 220'], [5, '0 190 0'], [10, '240 230 0'], [15, '255 140 0'], [20, '230 0 0'], [25, '255 0 255'], [30, '255 255 255']])}`,
+  MHGT: `Units: kft\nScale: 0.00328084\n${solid([[0, '90 90 90'], [3, '0 150 200'], [6, '0 90 220'], [9, '0 180 0'], [12, '240 230 0'], [16, '255 120 0'], [22, '230 0 0'], [30, '255 0 255'], [40, '255 255 255']])}`,
+  MCG: `Units: fl/km2/min\n${solid([[0.001, '255 233 74'], [0.01, '255 200 40'], [0.05, '255 154 31'], [0.1, '255 100 40'], [0.3, '255 59 48'], [0.7, '255 59 240'], [1.5, '255 255 255']])}`,
+  MJUMP: `Units: level\n${solid([[0.5, '0 190 255'], [2, '240 230 0'], [3, '255 140 0'], [4, '230 0 0'], [6, '255 0 255']])}`,
+  MFLAG: `Units: type\n${solid([[1, '0 190 0'], [3, '90 170 255'], [6, '230 40 30'], [7, '255 0 255'], [10, '140 220 160'], [91, '210 220 0'], [96, '255 140 0']])}`,
+  MID: `Units: ID\n${solid([[1, '0 130 200'], [2, '0 190 190'], [3, '0 190 0'], [4, '150 210 0'], [5, '240 230 0'], [6, '255 140 0'], [7, '230 0 0'], [8, '255 0 255'], [9, '150 80 200'], [10, '255 255 255']])}`,
+  MARI: `Units: yr\n${solid([[1, '0 150 200'], [2, '0 190 0'], [5, '240 230 0'], [10, '255 140 0'], [25, '230 0 0'], [50, '160 0 0'], [100, '255 0 255'], [200, '255 255 255']])}`,
+  MFFG: `Units: %\n${solid([[25, '90 90 90'], [50, '0 150 200'], [75, '0 190 0'], [100, '240 230 0'], [125, '255 140 0'], [150, '230 0 0'], [200, '160 0 0'], [300, '255 0 255']])}`,
+  MUNITQ: `Units: m3/s/km2\n${solid([[0.2, '90 90 90'], [0.5, '0 150 200'], [1, '0 190 0'], [2, '240 230 0'], [3, '255 140 0'], [5, '230 0 0'], [10, '255 0 255'], [20, '255 255 255']])}`,
+  MFLOW: `Units: m3/s\n${solid([[5, '90 90 90'], [25, '0 150 200'], [100, '0 190 0'], [500, '240 230 0'], [1000, '255 140 0'], [2500, '230 0 0'], [5000, '255 0 255'], [10000, '255 255 255']])}`,
+  MSOIL: `Units: %\nStep: 20\nColor: 0 120 90 60\nColor: 30 190 170 90\nColor: 50 120 190 90\nColor: 70 0 150 180\nColor: 85 0 90 220\nColor: 95 150 0 200\nColor: 100 255 0 255`,
+  MQI: `Units: index\nStep: 0.2\nColor: 0.01 120 40 40\nColor: 0.3 230 90 0\nColor: 0.5 240 230 0\nColor: 0.7 0 190 0\nColor: 0.9 0 150 220\nColor: 1 255 255 255`,
+  MTEMP: temps('C', (c) => c),
+  MTEMPF: temps('F', (c) => (c === 0.01 ? 32.1 : Math.round(c * 1.8 + 32))),
+});
+
 export const HC_LABELS = { 10: 'Biological', 20: 'Ground clutter', 30: 'Ice crystals', 40: 'Dry snow',
   50: 'Wet snow', 60: 'Light-mod rain', 70: 'Heavy rain', 80: 'Big drops', 90: 'Graupel', 100: 'Hail/rain',
   110: 'Large hail', 120: 'Giant hail', 140: 'Unknown', 150: 'Range folded' };
+
+/** Class names for the grids that hold a category (MRMS PrecipFlag codes from NOAA's flag table). */
+export const FLAG_LABELS = { 0: 'No precipitation', 1: 'Warm stratiform rain', 3: 'Snow', 6: 'Convective rain', 7: 'Rain and hail',
+  10: 'Cold stratiform rain', 91: 'Tropical/stratiform mix', 96: 'Tropical/convective mix' };
+export const FLAG_CODES = { 1: 'warm', 3: 'snow', 6: 'conv', 7: 'hail', 10: 'cool', 91: 'trop s', 96: 'trop c' };
 
 export const HC_CODES = { 10: 'BI', 20: 'GC', 30: 'IC', 40: 'DS', 50: 'WS', 60: 'RA', 70: 'HR', 80: 'BD',
   90: 'GR', 100: 'HA', 110: 'LH', 120: 'GH', 140: 'UK', 150: 'RF' };

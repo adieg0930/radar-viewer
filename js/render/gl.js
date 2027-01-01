@@ -1,5 +1,5 @@
 // WebGL2 drawing: radar data sampled per pixel in polar coordinates, plus map lines.
-import { mercX, mercY, RE43, R_EARTH } from './geo.js';
+import { mercX, mercY, invX, RE43, R_EARTH } from './geo.js';
 import { azimuthLookup } from '../products/field.js';
 import { LUT_SIZE } from '../color/pal.js';
 
@@ -58,6 +58,47 @@ void main(){
   if (color.a == 0.0) discard;
 }`;
 
+// A lat/lon grid (MRMS): whole numbers in a texture, with max-pooled mip levels so
+// small peaks stay visible when zoomed far out.
+const GRID_FS = `#version 300 es
+precision highp float; precision highp int; precision highp usampler2D;
+uniform usampler2D uData; uniform sampler2D uLut;
+uniform vec2 uOrigin, uSize, uCell, uDeg;
+uniform float uScale, uCy, uR, uE, uD, uFloor, uFactor, uShift, uMin, uMax;
+uniform int uLod, uSmooth;
+out vec4 color;
+const float PI = 3.14159265358979;
+float value(ivec2 c){
+  ivec2 n = textureSize(uData, uLod);
+  return (uR + float(texelFetch(uData, clamp(c >> uLod, ivec2(0), n-1), uLod).r)*uE)*uD;
+}
+void main(){
+  vec2 px = gl_FragCoord.xy - uOrigin - uSize*0.5;
+  float y = uCy - px.y/uScale;                       // mercator, 0 at the top
+  float lat = degrees(atan(sinh(PI*(1.0-2.0*y))));
+  // uCell: where the middle of the panel falls, in cells; uDeg: degrees of longitude and latitude per cell
+  vec2 g = vec2(uCell.x + px.x*(360.0/uScale)/uDeg.x, (uCell.y - lat)/uDeg.y);
+  ivec2 n0 = textureSize(uData, 0);
+  if (g.x < -0.5 || g.y < -0.5 || g.x >= float(n0.x)-0.5 || g.y >= float(n0.y)-0.5) discard;
+  ivec2 c = ivec2(floor(g + 0.5));
+  float v = value(c);
+  if (v <= uFloor) discard;
+  if (uSmooth == 1 && uLod == 0) {
+    ivec2 b = ivec2(floor(g)); vec2 f = g - vec2(b);
+    float sum = 0.0, w = 0.0;
+    for (int k = 0; k < 4; k++) {
+      ivec2 o = ivec2(k & 1, k >> 1);
+      float t = value(b + o), q = (o.x == 1 ? f.x : 1.0-f.x) * (o.y == 1 ? f.y : 1.0-f.y);
+      if (t > uFloor) { sum += t*q; w += q; }
+    }
+    if (w > 0.0) v = sum/w;
+  }
+  float x = (v*uFactor + uShift - uMin)/(uMax-uMin);
+  if (x < 0.0) discard;
+  color = texelFetch(uLut, ivec2(min(int(x*${LUT_SIZE}.0), ${LUT_SIZE - 1}), 0), 0);
+  if (color.a == 0.0) discard;
+}`;
+
 const LINE_VS = `#version 300 es
 in vec2 aPos; uniform vec2 uCenter, uSize, uNudge; uniform float uScale;
 void main(){ vec2 p = (aPos-uCenter)*uScale + uNudge; gl_Position = vec4(p.x*2.0/uSize.x, -p.y*2.0/uSize.y, 0, 1); }`;
@@ -74,6 +115,7 @@ export class GLMap {
     this.gl = gl;
     this.radar = this.program(QUAD_VS, RADAR_FS);
     this.line = this.program(LINE_VS, LINE_FS);
+    this.grid = this.program(QUAD_VS, GRID_FS);
     this.layers = {};
     this.textures = new Map(); // field -> textures
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -124,7 +166,8 @@ export class GLMap {
   forget(field) {
     const t = this.textures.get(field);
     if (!t) return;
-    this.gl.deleteTexture(t.data); this.gl.deleteTexture(t.az);
+    this.gl.deleteTexture(t.data);
+    if (t.az) this.gl.deleteTexture(t.az);
     this.textures.delete(field);
   }
 
@@ -158,6 +201,27 @@ export class GLMap {
     return t;
   }
 
+  /** The texture of a lat/lon grid. Grids are large, so only a few stay on the card. */
+  gridTexture(field) {
+    let t = this.textures.get(field);
+    if (t) { this.textures.delete(field); this.textures.set(field, t); return t; }
+    const gl = this.gl, wide = field.levels[0].data.BYTES_PER_ELEMENT === 4;
+    const data = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, data);
+    field.levels.forEach((l, i) => gl.texImage2D(gl.TEXTURE_2D, i, wide ? gl.R32UI : gl.R16UI, l.nx, l.ny, 0,
+      gl.RED_INTEGER, wide ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, l.data));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, field.levels.length - 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST_MIPMAP_NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+    t = { data, grid: true };
+    this.textures.set(field, t);
+    const grids = [...this.textures].filter(([, x]) => x.grid);
+    for (const [old] of grids.slice(0, -6)) this.forget(old);
+    return t;
+  }
+
   colorTexture(entry) {
     if (!entry.tex) entry.tex = this.texture(2, this.gl.RGBA8, LUT_SIZE, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, entry.lut);
     return entry.tex;
@@ -170,6 +234,35 @@ export class GLMap {
     gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
+  drawGrid(rect, y, view, field, colors, smooth) {
+    const gl = this.gl, { p, u } = this.grid;
+    const t = this.gridTexture(field), ct = this.colorTexture(colors);
+    gl.useProgram(p);
+    gl.bindVertexArray(null);
+    [t.data, ct].forEach((tex, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex); });
+    gl.uniform1i(u.uData, 0); gl.uniform1i(u.uLut, 1);
+    gl.uniform2f(u.uOrigin, rect.x, y);
+    gl.uniform2f(u.uSize, rect.w, rect.h);
+    const across = ((invX(view.cx) - field.lon0 + 540) % 360) - 180;
+    gl.uniform2f(u.uCell, across / field.dx, field.lat0);
+    gl.uniform2f(u.uDeg, field.dx, field.dy);
+    gl.uniform1f(u.uScale, view.scale);
+    gl.uniform1f(u.uCy, view.cy);
+    // how many cells one screen pixel spans picks the mip level
+    const cells = 360 / view.scale / field.dx;
+    gl.uniform1i(u.uLod, Math.max(0, Math.min(field.levels.length - 1, Math.floor(Math.log2(Math.max(1, cells))))));
+    gl.uniform1i(u.uSmooth, smooth && !['MFLAG', 'MID'].includes(colors.kind) ? 1 : 0);
+    gl.uniform1f(u.uR, field.r);
+    gl.uniform1f(u.uE, field.e);
+    gl.uniform1f(u.uD, field.d);
+    gl.uniform1f(u.uFloor, field.floor);
+    gl.uniform1f(u.uFactor, colors.factor);
+    gl.uniform1f(u.uShift, colors.offset);
+    gl.uniform1f(u.uMin, colors.min);
+    gl.uniform1f(u.uMax, colors.max);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
   /** rect: {x,y,w,h} in device pixels from the top left. view: {cx,cy,scale(device px per world)} */
   drawPanel(rect, view, field, colors, smooth) {
     const gl = this.gl;
@@ -179,7 +272,8 @@ export class GLMap {
     gl.scissor(rect.x, y, rect.w, rect.h);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    if (field && colors) {
+    if (field?.grid && colors) this.drawGrid(rect, y, view, field, colors, smooth);
+    else if (field && colors) {
       const t = this.fieldTextures(field);
       const { p, u } = this.radar;
       gl.useProgram(p);

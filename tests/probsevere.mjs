@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { parseProbSevere, pickKey, MAX_AGE } from '../js/probsevere/feed.js';
-import { probColor, drawProbSevere } from '../js/probsevere/layer.js';
+import { probColor, drawProbSevere, grow } from '../js/probsevere/layer.js';
 
 const ring = [[-89, 37], [-88.8, 37], [-88.8, 37.2], [-89, 37.2], [-89, 37]];
 const [a, b] = parseProbSevere({ features: [
@@ -27,4 +27,9 @@ const strokes = [];
 const ctx = new Proxy({}, { get: (t, k) => (k === 'stroke' ? () => strokes.push(t.strokeStyle) : t[k] ?? (() => {})), set: (t, k, v) => { t[k] = v; return true; } });
 drawProbSevere(ctx, [a, b], [-180, -90, 180, 90], (x, y) => [x * 100, -y * 100]);
 assert.equal(strokes.length, 6); // b: inner only; a: tornado ring and inner, each with its black edge
+const square = [[0, 0], [100, 0], [100, 10], [0, 10], [0, 0]];
+for (const shape of [square, [...square].reverse()]) {
+  const xs = grow(shape, 5).map((p) => p[0]), ys = grow(shape, 5).map((p) => p[1]);
+  assert.deepEqual([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)].map(Math.round), [-5, 105, -5, 15]);
+}
 console.log('ok');

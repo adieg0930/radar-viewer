@@ -14,12 +14,20 @@ export function probColor(p) {
   return `rgb(${[1, 2, 3].map((k) => Math.round(a[k] + (b[k] - a[k]) * f)).join(',')})`;
 }
 
-/** Each point moved `by` pixels away from the middle of the outline. */
-function grow(points, by) {
-  const cx = points.reduce((s, p) => s + p[0], 0) / points.length, cy = points.reduce((s, p) => s + p[1], 0) / points.length;
-  return points.map(([x, y]) => {
-    const d = Math.hypot(x - cx, y - cy) || 1;
-    return [x + ((x - cx) / d) * by, y + ((y - cy) / d) * by];
+/** The outline pushed `by` pixels outward, square to its edges, so long thin storms keep an even gap. */
+export function grow(ring, by) {
+  const points = ring.filter((p, i) => { const q = ring[(i + 1) % ring.length]; return Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.5; });
+  if (points.length < 3) return ring;
+  const at = (i) => points[(i + points.length) % points.length];
+  const turn = Math.sign(points.reduce((s, [x, y], i) => s + x * at(i + 1)[1] - at(i + 1)[0] * y, 0)) || 1;
+  const normal = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy); return [(dy / d) * turn, (-dx / d) * turn]; };
+  return points.map((p, i) => {
+    const a = normal(at(i - 1), p), b = normal(p, at(i + 1));
+    let x = a[0] + b[0], y = a[1] + b[1];
+    const d = Math.hypot(x, y);
+    if (d < 1e-6) [x, y] = a; else { x /= d; y /= d; }
+    const reach = by / Math.max(0.5, x * a[0] + y * a[1]); // a sharp corner must not fly off
+    return [p[0] + x * reach, p[1] + y * reach];
   });
 }
 

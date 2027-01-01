@@ -2,7 +2,7 @@
 // to ask the service for.
 import { covers } from '../warn/feed.js';
 
-export const BUFFER_KM = 160.934; // 100 miles
+export const BUFFER_KM = 160.934; // 100 miles; the viewer passes the distance chosen
 
 const LAT_KM = 111.2;
 

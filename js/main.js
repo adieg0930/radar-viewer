@@ -44,7 +44,7 @@ const store = {
 // county, CWA and melting layer line colors and widths (CSS pixels), adjustable under Options
 const LINE_DEFAULTS = { countyColor: '#8c806b', countyWidth: 1, cwaColor: '#ff9e26', cwaWidth: 1.5, meltingColor: '#3cf03c', meltingWidth: 2 };
 const DEFAULT_OPTS = { ...LINE_DEFAULTS, legend: true, radarInfo: true, melting: false, smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
-  env: true, fahrenheit: false, cwa: true, probsevere: false, metarSize: 130, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
+  env: true, fahrenheit: false, cwa: true, probsevere: false, metarSize: 130, metarMiles: 200, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
 
 const state = {
   site: store.get('site', 'KPAH'),
@@ -496,18 +496,21 @@ const metarDrawn = []; // per panel: [{x, y, ob}]
 const METAR_MIN_ZOOM = 5;
 
 /**
- * On Level 2, stations are limited to the radar's CWA and 100 miles around it.
- * Null (no limit) otherwise: Level 3, an MRMS panel, or a radar in no CWA.
+ * On Level 2, stations are limited to the radar's CWA and the chosen miles
+ * around it. Null (no limit) otherwise: "Everywhere", Level 3, an MRMS panel, or
+ * a radar in no CWA.
  */
 function metarArea() {
   const l2 = state.localFile ? state.localFile.level2 : state.source === 'l2';
-  return l2 && !visiblePanels().some((p) => mrmsOf(p.product)) ? litCwa ?? null : null;
+  return l2 && state.opts.metarMiles && !visiblePanels().some((p) => mrmsOf(p.product)) ? litCwa ?? null : null;
 }
-let metarInside = { area: null, seen: new Map() }; // station -> inside, for one area
+const metarKm = () => state.opts.metarMiles * 1.609344;
+let metarInside = { area: null, km: 0, seen: new Map() }; // station -> inside, for one area and reach
 function inMetarArea(area, ob) {
-  if (metarInside.area !== area) metarInside = { area, seen: new Map() };
+  const km = metarKm();
+  if (metarInside.area !== area || metarInside.km !== km) metarInside = { area, km, seen: new Map() };
   let inside = metarInside.seen.get(ob.station);
-  if (inside === undefined) metarInside.seen.set(ob.station, inside = within(area, ob.lon, ob.lat));
+  if (inside === undefined) metarInside.seen.set(ob.station, inside = within(area, ob.lon, ob.lat, km));
   return inside;
 }
 
@@ -524,7 +527,7 @@ function metarNeed() {
   const area = metarArea();
   if (area) {
     // only what is both on screen and near the CWA; ask for all of the latter at once
-    around = bufferedBox(area);
+    around = bufferedBox(area, metarKm());
     box = [Math.max(box[0], around[0]), Math.max(box[1], around[1]), Math.min(box[2], around[2]), Math.min(box[3], around[3])];
   }
   return {
@@ -921,7 +924,7 @@ function metarTrouble() {
   const area = metarArea();
   const now = latestAt(obs, lightningTime()).length;
   if (!now) return `no reports for this time (${obs.length} loaded)${busy ? ' · loading…' : ' · tap to try again'}`;
-  return `none in view (${metarNow().length}${area ? ` within 100 mi of ${area.wfo}` : ''})${busy ? ' · loading…' : ''}`;
+  return `none in view (${metarNow().length}${area ? ` within ${state.opts.metarMiles} mi of ${area.wfo}` : ''})${busy ? ' · loading…' : ''}`;
 }
 
 /** Raw report of the tapped station, or what keeps stations off the map. */
@@ -986,7 +989,7 @@ function metarChip() {
   const b = document.createElement('button');
   const { obs, busy, error } = metarFeed;
   const area = metarArea();
-  const count = `${metarNow().length} stations${area ? ` · ${area.wfo} +100 mi` : ''}`;
+  const count = `${metarNow().length} stations${area ? ` · ${area.wfo} +${state.opts.metarMiles} mi` : ''}`;
   const shown = state.view.zoom < METAR_MIN_ZOOM ? 'zoom in' : busy && !obs.length ? 'loading…'
     : error ? `${obs.length ? `${count} · ` : ''}${error === 'busy' ? 'server busy, retrying' : 'unavailable'}` : count;
   b.textContent = `METAR · ${shown}`;
@@ -1967,6 +1970,7 @@ function wireUi() {
       else if (k === 'legend') syncLegend();
       else if (k === 'melting') { syncLegend(); draw(); }
       else if (k === 'radarInfo') draw();
+      else if (k === 'metarMiles') { syncLegend(); draw(); queueMetar(0); }
       else if (k in LINE_DEFAULTS) draw();
       else if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };

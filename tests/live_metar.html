@@ -19,7 +19,8 @@
     const areas = (await json('cwa.json')).map(([wfo, name, rings]) => ({ wfo, rings,
       box: rings.flat().reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]) }));
     const area = areas.find((c) => covers(c, site.lon, site.lat));
-    const nets = networksFor(bufferedBox(area));
+    const km = Number(new URLSearchParams(location.search).get('mi') ?? 200) * 1.609344;
+    const nets = networksFor(bufferedBox(area, km));
     show(`${id}: CWA ${area.wfo}, states ${nets.map((n) => n.slice(0, 2)).join(' ')}`);
     const started = Date.now();
     // the viewer's own loader; ?all=1 asks for every state, as a zoomed-out view does
@@ -28,7 +29,7 @@
     await feed.update({ nets: ask, from: Date.now() - 75 * 60000, to: Date.now() }, true);
     show(`${ask.length} states in ${((Date.now() - started) / 1000).toFixed(1)} s: ${feed.error ? `${feed.error}, ${feed.detail}` : 'OK'}`);
     const now = latestAt(feed.obs, Date.now());
-    show(`stations: ${now.length}, inside +100 mi: ${now.filter((o) => within(area, o.lon, o.lat)).length}`);
+    show(`stations: ${now.length}, inside the distance: ${now.filter((o) => within(area, o.lon, o.lat, km)).length}`);
   } catch (e) { show(`failed: ${e.message}`); }
   show('done');
 </script>

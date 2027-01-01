@@ -82,8 +82,9 @@ Both follow the time of the radar frame on screen.
 
 ## METARs
 
-On Level 2, METARs show only inside the radar's CWA and within 100 miles of
-it. Level 3 and MRMS views show every station on screen.
+On Level 2, METARs show only inside the radar's CWA and a set distance around
+it: 200 miles unless changed under Options (100, 200, 300 or everywhere).
+Level 3 and MRMS views show every station on screen.
 
 The **METAR** button plots surface observations for the time on screen: temperature and dew point (°F),
 wind barb (kt), gust, visibility and weather, sea level pressure (or altimeter), and a sky cover circle

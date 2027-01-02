@@ -100,6 +100,8 @@
   <label><input type="checkbox" data-opt="counties"> Counties</label>
   <div class="linestyle"><input type="color" data-opt="countyColor" aria-label="County line color"> <input type="range" data-opt="countyWidth" min="0.5" max="6" step="0.5" aria-label="County line thickness"></div>
   <label><input type="checkbox" data-opt="roads"> Highways</label>
+  <label><input type="checkbox" data-opt="streets"> Streets</label>
+  <p class="hint">Roads sharpen as you zoom in, and side streets appear when you are close.</p>
   <label><input type="checkbox" data-opt="cities"> Cities</label>
   <p class="hint">Smaller towns appear as you zoom in (U.S. Census Bureau, 2020).</p>
   <p class="hint" id="townNote" hidden>The Census town list is not answering, so only the larger towns show.</p>
@@ -235,7 +237,7 @@
       'js/melting/layer.js',
       'js/towns/census.js',
       'js/vwp/feed.js',
-      'js/obs/buffer.js', 'js/borders/counties.js',
+      'js/obs/buffer.js', 'js/borders/counties.js', 'js/roads/census.js', 'js/roads/labels.js',
       'js/vwp/window.js', 'js/vwp/wind.js', 'js/vwp/surface.js', 'js/vwp/hodo.js',
       'js/worker.js',
     ];

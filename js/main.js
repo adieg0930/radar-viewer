@@ -24,6 +24,8 @@ import { networksFor, latestAt, category } from './obs/metar.js';
 import { MetarFeed } from './obs/feed.js';
 import { within, bufferedBox } from './obs/buffer.js';
 import { FineCounties, FINE_ZOOM } from './borders/counties.js';
+import { RoadTier, TIERS } from './roads/census.js';
+import { placeNames } from './roads/labels.js';
 import { drawStations } from './obs/plot.js';
 import { createScan } from './scan/ui.js';
 import { AlertFeed, GROUPS, covers, shapeIndex, productText, productPage } from './warn/feed.js';
@@ -44,7 +46,7 @@ const store = {
 
 // county, CWA and melting layer line colors and widths (CSS pixels), adjustable under Options
 const LINE_DEFAULTS = { countyColor: '#8c806b', countyWidth: 1, cwaColor: '#ff9e26', cwaWidth: 1.5, meltingColor: '#3cf03c', meltingWidth: 2 };
-const DEFAULT_OPTS = { ...LINE_DEFAULTS, legend: true, radarInfo: true, melting: false, smooth: false, counties: true, roads: true, cities: true, sites: true, rings: false,
+const DEFAULT_OPTS = { ...LINE_DEFAULTS, legend: true, radarInfo: true, melting: false, smooth: false, counties: true, roads: true, streets: true, cities: true, sites: true, rings: false,
   env: true, fahrenheit: false, cwa: true, probsevere: false, metarSize: 130, metarMiles: 200, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
 
 const state = {
@@ -1181,6 +1183,27 @@ function viewChanged() {
 // ---------------------------------------------------------------- drawing
 let pending = false;
 let fineCounties = null; // set up with the other map layers
+// layers arrive in any order; this is the order they are drawn in, bottom first
+function orderLayers() {
+  const names = ['counties', 'countiesFine', 'census-local', 'roads', 'census-secondary', 'interstates', 'census-primary',
+    'states', 'statesFine', 'cwa', 'cwaLit'];
+  map.layers = Object.fromEntries(names.filter((n) => map.layers[n]).map((n) => [n, map.layers[n]]));
+}
+// Census roads: interstates, then highways, then streets, as the map is zoomed in
+const ROADS = {
+  primary: { color: [0.75, 0.3, 0.2, 0.85], width: 2, on: 'roads', coarse: 'interstates' },
+  secondary: { color: [0.7, 0.36, 0.26, 0.75], width: 1.5, on: 'roads', coarse: 'roads' },
+  local: { color: [0.62, 0.62, 0.66, 0.55], width: 1, on: 'streets' },
+};
+for (const [name, r] of Object.entries(ROADS)) {
+  r.layer = `census-${name}`;
+  r.data = new RoadTier(TIERS[name], { onChange: () => {
+    map.removeLayer(r.layer);
+    map.addLayer(r.layer, r.data.lines, r.color);
+    orderLayers();
+    draw();
+  } });
+}
 function draw() {
   if (pending || !state.view) return;
   pending = true;
@@ -1211,6 +1234,16 @@ function render() {
   if (L.statesFine) L.statesFine.visible = fine;
   if (L.roads) L.roads.visible = o.roads && z >= 6.5;
   if (L.interstates) L.interstates.visible = o.roads && z >= 5;
+  for (const r of Object.values(ROADS)) {
+    const on = o[r.on] && z >= r.data.tier.zoom;
+    if (on) r.data.want(viewBounds(panelRects()[0]));
+    const layer = L[r.layer];
+    if (!layer) continue;
+    layer.visible = on;
+    layer.width = r.width * dpr;
+    // the coarse bundled line gives way once the sharp one covers the view
+    if (on && r.coarse && L[r.coarse] && r.data.covers(viewBounds(panelRects()[0]))) L[r.coarse].visible = false;
+  }
   if (L.cwa) L.cwa.visible = o.cwa;
   if (L.cwaLit) L.cwaLit.visible = o.cwa;
   // outline colors are set panel by panel below
@@ -1238,7 +1271,7 @@ function render() {
     }
     if (state.alerts.on) drawAlerts(ctx, alertData.alerts, hiddenGroups(), viewBounds(rect), (lon, lat) => project(rect, lon, lat));
     drawProbSevere(ctx, psStorms(), viewBounds(rect), (lon, lat) => project(rect, lon, lat));
-    drawCities(rect);
+    drawRoadNames(rect, drawCities(rect));
     drawMetars(rect, i);
     if (o.rings) drawRings(rect, panel);
     const melting = o.melting ? drawMeltingLayer(rect, panel) : null;
@@ -1327,6 +1360,26 @@ function text(str, x, y, color = '#fff', align = 'left') {
   ctx.fillStyle = color; ctx.fillText(str, x, y);
 }
 
+/** Road names, highways first, clear of the town names already in `taken`. */
+function drawRoadNames(rect, taken = new Set()) {
+  const z = state.view.zoom, roads = [];
+  for (const r of Object.values(ROADS)) {
+    if (state.opts[r.on] && z >= r.data.tier.names) roads.push(...r.data.named);
+  }
+  if (!roads.length) return;
+  ctx.font = '11px system-ui, sans-serif';
+  const placed = placeNames(roads, { rect, view: viewBounds(rect), project: (lon, lat) => project(rect, lon, lat),
+    measure: (name) => ctx.measureText(name).width, taken });
+  for (const { name, x, y, angle } of placed) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    text(name, 0, 4, '#cfcfd6', 'center');
+    ctx.restore();
+  }
+}
+
+/** Draws the town names; returns the label grid cells they use. */
 function drawCities(rect) {
   if (!state.opts.cities) return;
   const z = state.view.zoom;
@@ -1345,6 +1398,7 @@ function drawCities(rect) {
     ctx.fillStyle = '#ddd'; ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
     text(name, x + 4, y + 4, '#ddd');
   }
+  return taken;
 }
 
 function drawSites(rect) {
@@ -1982,7 +2036,7 @@ function wireUi() {
       else if (k === 'radarInfo') draw();
       else if (k === 'metarMiles') { syncLegend(); draw(); queueMetar(0); }
       else if (k in LINE_DEFAULTS) draw();
-      else if (['smooth', 'counties', 'roads', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
+      else if (['smooth', 'counties', 'roads', 'streets', 'cities', 'sites', 'rings', 'env', 'fahrenheit', 'metarSize', 'cwa'].includes(k)) { draw(); queueReadout(); } else show();
     };
     // colors and thickness follow the picker or slider while it is being moved
     if (el.dataset.opt in LINE_DEFAULTS) el.oninput = el.onchange;
@@ -2203,10 +2257,7 @@ async function init() {
 
   // map layers arrive independently of radar data
   const layer = (file, add) => loadJson(file).then((d) => { add(d); draw(); }).catch((e) => status(e.message, true));
-  const order = () => {
-    const { counties, countiesFine, roads, interstates, states, statesFine, cwa, cwaLit } = map.layers;
-    map.layers = Object.fromEntries(Object.entries({ counties, countiesFine, roads, interstates, states, statesFine, cwa, cwaLit }).filter(([, v]) => v));
-  };
+  const order = orderLayers;
   fineCounties = new FineCounties({ onChange: () => {
     map.removeLayer('countiesFine');
     map.addLayer('countiesFine', fineCounties.lines, [0.55, 0.5, 0.42, 0.55]);

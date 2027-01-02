@@ -146,10 +146,12 @@ From zoom 7 the county and state lines are the Census Bureau's 1:500,000 boundar
 (trimmed to the shoreline), loaded as you pan; zoomed out, or if that service fails, the
 bundled lines show.
 
-**Roads and streets** appear in stages: interstates, then the main highways, then from zoom
-9 and 10 the Census Bureau's sharper highway lines, and from zoom 12 local streets. Highway
-names show from zoom 11 and street names from zoom 13. Turn them off under Options
-(**Highways**, **Streets**), and pick each one's color there. The Census roads load as you pan (TIGERweb, U.S. only).
+**Roads and streets** appear in stages: interstates and U.S. highways first, the Census
+Bureau's sharper lines from zoom 9, state highways from zoom 10, and local streets from
+zoom 12. Highway names show from zoom 11 and street names from zoom 13. Options has a
+switch and a color each for **Federal highways**, **State highways** and **Streets**. The
+Census roads load as you pan (TIGERweb, U.S. only). Town and road names stay put while
+you pan.
 
 The window's second tab draws a hodograph for one of those times, with bulk
 shear and mean wind for 0–500 m, 0–1, 0–3 and 0–6 km, storm-relative helicity,

@@ -8,7 +8,7 @@
   // Loads the Census roads round a point and draws them as the viewer would. ?at=lon,lat&zoom=13
   const fresh = `?t=${Date.now()}`;
   const { TIERS, RoadTier } = await import(`../js/roads/census.js${fresh}`);
-  const { placeNames } = await import(`../js/roads/labels.js${fresh}`);
+  const { LabelLayout } = await import(`../js/roads/labels.js${fresh}`);
   const q = new URLSearchParams(location.search), out = document.getElementById('out'), ctx = document.getElementById('c').getContext('2d');
   const [lon, lat] = (q.get('at') ?? '-88.60,37.08').split(',').map(Number), zoom = Number(q.get('zoom') ?? 13);
   const world = 256 * 2 ** zoom, mx = (x) => ((x + 180) / 360) * world;
@@ -19,7 +19,7 @@
   ctx.scale(2, 2);
   const started = Date.now(), notes = [], named = [];
   let bytes = 0;
-  const colors = { local: '#889', secondary: '#b35c42', primary: '#d8503a' };
+  const colors = { local: '#889', federal: '#bf4d33', state: '#5f93b8' };
   for (const name of ['local', 'secondary', 'primary']) {
     if (zoom < TIERS[name].zoom) continue;
     const tier = new RoadTier(TIERS[name], { onChange: () => {}, get: async (url) => {
@@ -28,16 +28,26 @@
       return { ok: res.ok, status: res.status, json: async () => JSON.parse(text) };
     } });
     while (!tier.covers(view) && Date.now() - started < 30000) { tier.want(view); await new Promise((r) => setTimeout(r, 200)); }
-    ctx.strokeStyle = colors[name]; ctx.lineWidth = name === 'primary' ? 2 : name === 'secondary' ? 1.5 : 1;
-    ctx.beginPath();
-    for (const l of tier.lines) l.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](...project(x, y)));
-    ctx.stroke();
+    for (const [group, lines] of Object.entries(tier.lines).reverse()) { // state under federal
+      ctx.strokeStyle = colors[group]; ctx.lineWidth = name === 'primary' ? 2 : name === 'secondary' ? 1.5 : 1;
+      ctx.beginPath();
+      for (const l of lines) l.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](...project(x, y)));
+      ctx.stroke();
+    }
     if (zoom >= TIERS[name].names) named.unshift(...tier.named);
-    notes.push(`${name} ${tier.covers(view) ? '' : 'NOT loaded '}${tier.lines.length}`);
+    notes.push(`${name} ${tier.covers(view) ? '' : 'NOT loaded '}${Object.entries(tier.lines).map(([g, l]) => `${g} ${l.length}`).join('/')}`);
   }
   ctx.font = '11px system-ui, sans-serif';
-  const placed = placeNames(named, { rect: { x: 0, y: 0, w: 390, h: 550 }, view, project, measure: (n) => ctx.measureText(n).width, taken: new Set() });
+  const layout = new LabelLayout();
+  layout.at(zoom);
+  for (const road of named) layout.road(road, (x, y) => [mx(x) / world, my(y) / world], (n) => ctx.measureText(n).width, road.group);
   ctx.fillStyle = '#eee'; ctx.textAlign = 'center';
-  for (const p of placed) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.angle); ctx.fillText(p.name, 0, 4); ctx.restore(); }
-  out.textContent = `zoom ${zoom}: ${notes.join(', ')}; ${placed.length} names; ${(bytes / 1024).toFixed(0)} KB, ${((Date.now() - started) / 1000).toFixed(1)} s\ndone`;
+  let placed = 0;
+  for (const p of layout.roads) {
+    const x = p.mx * world - mx(lon) + 195, y = p.my * world - my(lat) + 275;
+    if (x < 0 || x > 390 || y < 0 || y > 550) continue;
+    placed++;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(p.angle); ctx.fillText(p.name, 0, 4); ctx.restore();
+  }
+  out.textContent = `zoom ${zoom}: ${notes.join(', ')}; ${placed} names; ${(bytes / 1024).toFixed(0)} KB, ${((Date.now() - started) / 1000).toFixed(1)} s\ndone`;
 </script>

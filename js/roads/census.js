@@ -1,11 +1,12 @@
 // Roads from the Census Bureau's TIGERweb service, loaded in blocks as the map
 // is zoomed in: interstates first, then U.S. and state highways, then streets.
+// Highways are split into federal (interstate, U.S.) and state routes.
 const SERVICE = 'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Transportation/MapServer';
 // layer: TIGERweb layer; zoom: where it appears; names: where it is labelled;
 // block: tile size in degrees; offset: how far the line may be simplified, degrees
 export const TIERS = {
-  primary: { layer: 2, zoom: 9, names: 11, block: 1, offset: 0.0001 },
-  secondary: { layer: 6, zoom: 10, names: 11, block: 0.5, offset: 0.0001 },
+  primary: { layer: 2, zoom: 9, names: 11, block: 1, offset: 0.0001, routes: true },
+  secondary: { layer: 6, zoom: 10, names: 11, block: 0.5, offset: 0.0001, routes: true },
   local: { layer: 8, zoom: 12, names: 13, block: 0.1, offset: 0.00004 },
 };
 const KEEP = 48;       // blocks held per tier before the far ones are dropped (phone memory)
@@ -24,7 +25,7 @@ export function blocksFor([w, s, e, n], size) {
 export const blockUrl = (tier, [x, y]) => `${SERVICE}/${tier.layer}/query?${new URLSearchParams({
   geometry: [x, y, x + 1, y + 1].map((v) => (v * tier.block).toFixed(4)).join(','),
   geometryType: 'esriGeometryEnvelope', inSR: '4326', outSR: '4326', spatialRel: 'esriSpatialRelIntersects',
-  outFields: 'OID,NAME,MTFCC', returnGeometry: 'true',
+  outFields: 'OID,NAME,MTFCC,RTTYP', returnGeometry: 'true',
   maxAllowableOffset: String(tier.offset), geometryPrecision: '5', f: 'json',
 })}`;
 
@@ -36,7 +37,42 @@ export function parseRoads(json) {
   if (!Array.isArray(json?.features)) throw new Error('unexpected answer from the Census service');
   return json.features
     .filter((f) => !LEAVE_OUT.has(f.attributes.MTFCC))
-    .map((f) => ({ id: f.attributes.OID, name: shortName(f.attributes.NAME), paths: f.geometry?.paths ?? [] }));
+    .map((f) => {
+      const name = shortName(f.attributes.NAME);
+      return { id: f.attributes.OID, name, route: routeOf(f.attributes.RTTYP, name), paths: f.geometry?.paths ?? [] };
+    });
+}
+
+/** 'federal', 'state', or '' for a road carried only under a local name. */
+export function routeOf(type, name) {
+  if (type === 'I' || type === 'U' || /^(I-|US )/.test(name)) return 'federal';
+  return type === 'S' ? 'state' : '';
+}
+
+const NEAR = 0.0003, GRID = 0.005; // degrees
+
+/** Answers whether a path lies along any of the given paths (about 30 m). */
+export function along(paths) {
+  const cells = new Map();
+  for (const path of paths) {
+    for (let i = 1; i < path.length; i++) {
+      const [ax, ay] = path[i - 1], [bx, by] = path[i];
+      for (let x = Math.floor((Math.min(ax, bx) - NEAR) / GRID); x <= Math.floor((Math.max(ax, bx) + NEAR) / GRID); x++) {
+        for (let y = Math.floor((Math.min(ay, by) - NEAR) / GRID); y <= Math.floor((Math.max(ay, by) + NEAR) / GRID); y++) {
+          const key = `${x},${y}`;
+          (cells.get(key) ?? cells.set(key, []).get(key)).push([ax, ay, bx, by]);
+        }
+      }
+    }
+  }
+  const near = ([px, py]) => (cells.get(`${Math.floor(px / GRID)},${Math.floor(py / GRID)}`) ?? []).some(([ax, ay, bx, by]) => {
+    const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(px - ax - t * dx, py - ay - t * dy) <= NEAR;
+  });
+  return (path) => {
+    const points = path.flatMap((p, i) => (i ? [[(p[0] + path[i - 1][0]) / 2, (p[1] + path[i - 1][1]) / 2], p] : [p]));
+    return points.filter(near).length >= points.length * 0.8;
+  };
 }
 
 /** Pieces of one road joined end to end, so a name has room to be written. */
@@ -71,7 +107,7 @@ const box = (points) => points.reduce(([w, s, e, n], [x, y]) => [Math.min(w, x),
 
 export class RoadTier {
   constructor(tier, { onChange, get = (url) => fetch(url), now = () => Date.now() }) {
-    Object.assign(this, { tier, onChange, get, now, blocks: new Map(), asked: new Map(), busy: 0, lines: [], named: [] });
+    Object.assign(this, { tier, onChange, get, now, blocks: new Map(), asked: new Map(), busy: 0, lines: {}, named: [] });
   }
 
   covers(bounds) {
@@ -106,20 +142,33 @@ export class RoadTier {
     } catch { this.busy--; /* the bundled roads stay */ }
   }
 
+  // lines: { federal, state } for highway tiers, { local } for streets
   rebuild() {
-    const roads = new Map([...this.blocks.values()].flat().map((r) => [r.id, r])); // one road on two blocks counts once
+    const roads = [...new Map([...this.blocks.values()].flat().map((r) => [r.id, r])).values()]; // once, if on two blocks
+    const { routes } = this.tier;
+    const onFederal = routes && along(roads.filter((r) => r.route === 'federal').flatMap((r) => r.paths));
+    const onState = routes && along(roads.filter((r) => r.route === 'state').flatMap((r) => r.paths));
     const drawn = new Set(), byName = new Map();
-    this.lines = [];
-    for (const { name, paths } of roads.values()) {
+    this.lines = routes ? { federal: [], state: [] } : { local: [] };
+    for (const { name, route, paths } of roads) {
       for (const path of paths) {
         if (path.length < 2) continue;
-        const key = `${path[0]}|${path[path.length - 1]}|${path.length}`; // routes that share pavement draw once
-        if (drawn.has(key)) continue;
-        drawn.add(key);
-        this.lines.push(path);
-        if (name) (byName.get(name) ?? byName.set(name, []).get(name)).push(path);
+        let group = routes ? route : 'local', covered = false;
+        if (!group) { // a local name: it belongs to whichever route it runs along
+          const federal = onFederal(path), state = !federal && onState(path);
+          group = federal ? 'federal' : 'state';
+          covered = federal || state;
+        }
+        const key = `${group}|${path[0]}|${path[path.length - 1]}|${path.length}`; // shared pavement draws once
+        if (!covered && !drawn.has(key)) this.lines[group].push(path);
+        const label = `${group}|${name}`;
+        if (name && !drawn.has(`${label}|${key}`)) (byName.get(label) ?? byName.set(label, []).get(label)).push(path);
+        drawn.add(key).add(`${label}|${key}`);
       }
     }
-    this.named = [...byName].flatMap(([name, paths]) => stitch(paths).map((points) => ({ name, points, box: box(points) })));
+    this.named = [...byName].flatMap(([label, paths]) => {
+      const [group, name] = label.split('|');
+      return stitch(paths).map((points) => ({ name, group, points, box: box(points) }));
+    });
   }
 }

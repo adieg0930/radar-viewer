@@ -87,18 +87,20 @@ const fraction = (v) => {
  * Returns what was drawn as [{x, y, ob}] for tapping.
  */
 export function drawStations(ctx, rect, obs, project, scale, pickedId) {
+  // every station takes part in deciding who has room, on screen or not, so
+  // that panning never changes which ones show
   const inside = [];
   for (const ob of obs) {
     const [x, y] = project(ob.lon, ob.lat);
-    if (x < rect.x - 30 || x > rect.x + rect.w + 30 || y < rect.y - 30 || y > rect.y + rect.h + 30) continue;
     inside.push({ x, y, ob, rank: ob.station === pickedId ? -1 : RANK[category(ob)] ?? 4 });
   }
   inside.sort((a, b) => a.rank - b.rank || (a.ob.id < b.ob.id ? -1 : 1));
-  const drawn = [];
+  const kept = [];
   for (const s of inside) {
-    if (drawn.some((d) => Math.abs(d.x - s.x) < 58 * scale && Math.abs(d.y - s.y) < 38 * scale)) continue;
-    drawn.push(s);
+    if (kept.some((d) => Math.abs(d.x - s.x) < 58 * scale && Math.abs(d.y - s.y) < 38 * scale)) continue;
+    kept.push(s);
   }
+  const drawn = kept.filter(({ x, y }) => x >= rect.x - 30 && x <= rect.x + rect.w + 30 && y >= rect.y - 30 && y <= rect.y + rect.h + 30);
   // most important last, so it ends up on top
   for (let i = drawn.length - 1; i >= 0; i--) station(ctx, drawn[i].ob, drawn[i].x, drawn[i].y, scale, drawn[i].ob.station === pickedId);
   return drawn;

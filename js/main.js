@@ -1198,15 +1198,17 @@ function render() {
   const z = state.view.zoom, o = state.opts;
   lightCwa();
   const L = map.layers;
-  // the detailed county lines take over once all of the view's blocks are in
+  // the detailed county and state lines take over once all of the view's blocks are in
   let fine = false;
-  if (o.counties && z >= FINE_ZOOM && fineCounties) {
+  if (z >= FINE_ZOOM && fineCounties) {
     const bounds = viewBounds(panelRects()[0]);
     fineCounties.want(bounds);
     fine = !!L.countiesFine && fineCounties.covers(bounds);
   }
   if (L.counties) L.counties.visible = o.counties && z >= 5 && !fine;
-  if (L.countiesFine) L.countiesFine.visible = fine;
+  if (L.countiesFine) L.countiesFine.visible = o.counties && fine;
+  if (L.states) L.states.visible = !(fine && L.statesFine);
+  if (L.statesFine) L.statesFine.visible = fine;
   if (L.roads) L.roads.visible = o.roads && z >= 6.5;
   if (L.interstates) L.interstates.visible = o.roads && z >= 5;
   if (L.cwa) L.cwa.visible = o.cwa;
@@ -2201,12 +2203,14 @@ async function init() {
   // map layers arrive independently of radar data
   const layer = (file, add) => loadJson(file).then((d) => { add(d); draw(); }).catch((e) => status(e.message, true));
   const order = () => {
-    const { counties, countiesFine, roads, interstates, states, cwa, cwaLit } = map.layers;
-    map.layers = Object.fromEntries(Object.entries({ counties, countiesFine, roads, interstates, states, cwa, cwaLit }).filter(([, v]) => v));
+    const { counties, countiesFine, roads, interstates, states, statesFine, cwa, cwaLit } = map.layers;
+    map.layers = Object.fromEntries(Object.entries({ counties, countiesFine, roads, interstates, states, statesFine, cwa, cwaLit }).filter(([, v]) => v));
   };
   fineCounties = new FineCounties({ onChange: () => {
     map.removeLayer('countiesFine');
     map.addLayer('countiesFine', fineCounties.lines, [0.55, 0.5, 0.42, 0.55]);
+    map.removeLayer('statesFine');
+    map.addLayer('statesFine', fineCounties.stateLines, [0.95, 0.95, 0.95, 0.85], true);
     order();
     draw();
   } });

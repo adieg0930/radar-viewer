@@ -142,8 +142,9 @@ On MRMS grids, which belong to no one radar, every office gets the CWA color.
 With the source on **Level 3**, the product menu ends with **VWP**, the radar's VAD wind profile in its own window:
 barbs by height for the last 1, 3 or 6 hours, colored by RMS as on the RPG product. Tap a barb for its time,
 height, direction and speed. The window follows the radar and time on screen.
-From zoom 7 the county lines are the Census Bureau's detailed ones (TIGERweb, about
-20 m), loaded as you pan; zoomed out, or if that service fails, the bundled lines show.
+From zoom 7 the county and state lines are the Census Bureau's 1:500,000 boundaries
+(trimmed to the shoreline), loaded as you pan; zoomed out, or if that service fails, the
+bundled lines show.
 
 The window's second tab draws a hodograph for one of those times, with bulk
 shear and mean wind for 0–500 m, 0–1, 0–3 and 0–6 km, storm-relative helicity,

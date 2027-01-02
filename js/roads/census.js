@@ -8,7 +8,7 @@ export const TIERS = {
   secondary: { layer: 6, zoom: 10, names: 11, block: 0.5, offset: 0.0001 },
   local: { layer: 8, zoom: 12, names: 13, block: 0.1, offset: 0.00004 },
 };
-const KEEP = 80;       // blocks held per tier before the far ones are dropped
+const KEEP = 48;       // blocks held per tier before the far ones are dropped (phone memory)
 const AT_ONCE = 6;     // requests in flight per tier
 // trails, walkways, bike paths and parking lot lanes would only be clutter
 const LEAVE_OUT = new Set(['S1500', 'S1710', 'S1720', 'S1780', 'S1820', 'S1830']);

@@ -45,7 +45,8 @@ const store = {
 };
 
 // county, CWA and melting layer line colors and widths (CSS pixels), adjustable under Options
-const LINE_DEFAULTS = { countyColor: '#8c806b', countyWidth: 1, cwaColor: '#ff9e26', cwaWidth: 1.5, meltingColor: '#3cf03c', meltingWidth: 2 };
+const LINE_DEFAULTS = { countyColor: '#8c806b', countyWidth: 1, cwaColor: '#ff9e26', cwaWidth: 1.5, meltingColor: '#3cf03c', meltingWidth: 2,
+  highwayColor: '#bf4d33', streetColor: '#9e9ea8' };
 const DEFAULT_OPTS = { ...LINE_DEFAULTS, legend: true, radarInfo: true, melting: false, smooth: false, counties: true, roads: true, streets: true, cities: true, sites: true, rings: false,
   env: true, fahrenheit: false, cwa: true, probsevere: false, metarSize: 130, metarMiles: 200, dealias: true, stormDir: 240, stormSpeed: 30, minDbz: 20, tdsDbz: 35, tdsCC: 0.82, tdsShear: 6, tdsHeight: 3500, experimental: false };
 
@@ -1191,9 +1192,9 @@ function orderLayers() {
 }
 // Census roads: interstates, then highways, then streets, as the map is zoomed in
 const ROADS = {
-  primary: { color: [0.75, 0.3, 0.2, 0.85], width: 2, on: 'roads', coarse: 'interstates' },
-  secondary: { color: [0.7, 0.36, 0.26, 0.75], width: 1.5, on: 'roads', coarse: 'roads' },
-  local: { color: [0.62, 0.62, 0.66, 0.55], width: 1, on: 'streets' },
+  primary: { color: [0.75, 0.3, 0.2, 0.85], width: 2, on: 'roads', tint: 'highwayColor', coarse: 'interstates' },
+  secondary: { color: [0.7, 0.36, 0.26, 0.75], width: 1.5, on: 'roads', tint: 'highwayColor', coarse: 'roads' },
+  local: { color: [0.62, 0.62, 0.66, 0.55], width: 1, on: 'streets', tint: 'streetColor' },
 };
 for (const [name, r] of Object.entries(ROADS)) {
   r.layer = `census-${name}`;
@@ -1234,6 +1235,8 @@ function render() {
   if (L.statesFine) L.statesFine.visible = fine;
   if (L.roads) L.roads.visible = o.roads && z >= 6.5;
   if (L.interstates) L.interstates.visible = o.roads && z >= 5;
+  if (L.roads) L.roads.color = tint(o.highwayColor, 0.6);
+  if (L.interstates) L.interstates.color = tint(o.highwayColor, 0.85);
   for (const r of Object.values(ROADS)) {
     const on = o[r.on] && z >= r.data.tier.zoom;
     if (on) r.data.want(viewBounds(panelRects()[0]));
@@ -1241,6 +1244,7 @@ function render() {
     if (!layer) continue;
     layer.visible = on;
     layer.width = r.width * dpr;
+    layer.color = tint(o[r.tint], r.color[3]);
     // the coarse bundled line gives way once the sharp one covers the view
     if (on && r.coarse && L[r.coarse] && r.data.covers(viewBounds(panelRects()[0]))) L[r.coarse].visible = false;
   }
@@ -1861,6 +1865,9 @@ async function play() {
   };
   tick();
 }
+
+/** A picked color at a layer's own see-through level. */
+const tint = (hex, alpha) => [...rgba(hex).slice(0, 3), alpha];
 
 /** '#rrggbb' from a color input, as the 0..1 components WebGL wants. */
 const rgba = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).concat(1);

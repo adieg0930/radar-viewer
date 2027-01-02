@@ -52,7 +52,7 @@ const state = {
   source: store.get('source', 'l2'),
   live: true,
   time: Date.now(),
-  count: 1,
+  count: 5,
   nPanels: store.get('nPanels', 1),
   panels: store.get('products', ['Z', 'V', 'CC', 'ZDR']).map((p) => ({ product: p, field: null, note: '' })),
   active: 0,
@@ -424,8 +424,8 @@ function mrmsMoment(frame) {
 }
 async function mrmsField(p, frame) {
   const key = await keyAt(regionFor(state.site), p, state.mrmsHeight, mrmsMoment(frame));
-  // loops keep several grids in memory, so each is kept at half the detail
-  return key ? loadGrid(key, p, state.count > 1 ? 3500 : 7000, (f) => map.forget(f)) : null;
+  // a running loop keeps several grids in memory, so each is kept at half the detail
+  return key ? loadGrid(key, p, state.playing ? 3500 : 7000, (f) => map.forget(f)) : null;
 }
 /** Is there anything on the grid that the colour table would draw? */
 function gridEmpty(f) {
@@ -1920,6 +1920,7 @@ function wireUi() {
   };
   $('date').onchange = () => { if ($('time').value) goToTime(); else $('time').focus(); };
   $('time').onchange = goToTime;
+  $('count').value = String(state.count);
   $('count').onchange = (e) => { stop(); state.count = +e.target.value; loadTimeline(); };
   $('prev').onclick = () => { stop(); stepFrame(-1); };
   $('next').onclick = () => { stop(); stepFrame(1); };

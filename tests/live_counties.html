@@ -5,15 +5,16 @@
 <pre id="out">reading…</pre>
 <canvas id="c" width="780" height="780" style="width:390px;background:#000"></canvas>
 <script type="module">
-  // Loads the detailed lines round Paducah and draws them in white over the bundled ones in red.
+  // Loads the detailed lines and draws them over the bundled ones (red): counties gray, states white.
+  // ?box=west,south,east,north picks the place; Paducah without it.
   const fresh = `?t=${Date.now()}`;
   const { FineCounties } = await import(`../js/borders/counties.js${fresh}`);
   const out = document.getElementById('out'), ctx = document.getElementById('c').getContext('2d');
-  const view = [-89.2, 36.7, -88.2, 37.5];
+  const view = new URLSearchParams(location.search).get('box')?.split(',').map(Number) ?? [-89.2, 36.7, -88.2, 37.5];
   const coarse = await (await fetch('../data/counties.json')).json();
   const draw = (lines, color) => {
     ctx.strokeStyle = color; ctx.beginPath();
-    for (const l of lines) l.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo']((x - view[0]) * 780, (view[3] - y) * 975));
+    for (const l of lines) l.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo']((x - view[0]) * 780 / (view[2] - view[0]), (view[3] - y) * 780 / (view[3] - view[1])));
     ctx.stroke();
   };
   let bytes = 0;
@@ -25,7 +26,8 @@
   } });
   fine.want(view);
   while (!fine.covers(view) && Date.now() - started < 30000) await new Promise((r) => setTimeout(r, 200));
-  draw(coarse, '#f44'); draw(fine.lines, '#fff');
+  draw(coarse, '#f44'); draw(await (await fetch('../data/states.json')).json(), '#f44');
+  draw(fine.lines, '#888'); draw(fine.stateLines, '#fff');
   const count = (lines) => lines.reduce((n, l) => n + l.length - 1, 0);
-  out.textContent = `${fine.covers(view) ? 'loaded' : 'not loaded'}: ${fine.blocks.size} blocks, ${(bytes / 1024).toFixed(0)} KB, ${((Date.now() - started) / 1000).toFixed(1)} s, ${count(fine.lines)} segments\ndone`;
+  out.textContent = `${fine.covers(view) ? 'loaded' : 'not loaded'}: ${fine.blocks.size} blocks, ${(bytes / 1024).toFixed(0)} KB, ${((Date.now() - started) / 1000).toFixed(1)} s, ${count(fine.lines)} segments, ${count(fine.stateLines)} of them state or coast\ndone`;
 </script>

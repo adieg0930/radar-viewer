@@ -6,7 +6,7 @@ assert.deepEqual(blocksFor([-89.5, 36.5, -87.5, 37.5]), [[-90, 36], [-88, 36]]);
 assert.match(blockUrl([-90, 36]), /geometry=-90%2C36%2C-88%2C38/);
 const left = [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]], right = [[[1, 0], [2, 0], [2, 1], [1, 1], [1, 0]]];
 const count = (lines) => lines.reduce((n, l) => n + l.length - 1, 0);
-const here = [[0, 0]], elsewhere = [[10, 10]];
+const here = [[0, 0], [2, 0]], elsewhere = [[10, 10]];
 let got = borders(new Map([['21001', left], ['21003', right]]), here);
 assert.equal(count(got.county), 7); // the shared side once
 assert.equal(count(got.state), 6); // one state: only the outer edge
